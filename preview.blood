@@ -5,6 +5,9 @@ extern service PreviewWindow {
     fn quit() = "SDL_Quit"
     fn create(title: std.ffi.CStr, width: i32, height: i32, flags: u64) -> u64 = "SDL_CreateWindow"
     fn destroy(window: u64) = "SDL_DestroyWindow"
+    fn create_system_cursor(kind: i32) -> u64 = "SDL_CreateSystemCursor"
+    fn set_cursor(cursor: u64) -> bool = "SDL_SetCursor"
+    fn destroy_cursor(cursor: u64) = "SDL_DestroyCursor"
     fn create_renderer(window: u64, name: u64) -> u64 = "SDL_CreateRenderer"
     fn destroy_renderer(renderer: u64) = "SDL_DestroyRenderer"
     fn set_presentation(renderer: u64, width: i32, height: i32, mode: i32) -> bool = "SDL_SetRenderLogicalPresentation"
@@ -25,6 +28,7 @@ extern service PreviewWindow {
 priv const SDL_INIT_VIDEO: u32 = 0x20
 priv const SDL_WINDOW_FULLSCREEN: u64 = 0x01
 priv const SDL_WINDOW_RESIZABLE: u64 = 0x20
+priv const SDL_SYSTEM_CURSOR_CROSSHAIR: i32 = 3
 priv const SDL_PIXELFORMAT_RGBA32: u32 = 0x16762004
 priv const SDL_TEXTUREACCESS_STATIC: i32 = 0
 priv const SDL_LOGICAL_PRESENTATION_LETTERBOX: i32 = 2
@@ -124,6 +128,13 @@ priv fn run_preview(frame: image.Image) -> bool needs { PreviewWindow } {
     if window == 0 { return false }
     defer PreviewWindow.destroy(window)
 
+    let cursor = PreviewWindow.create_system_cursor(SDL_SYSTEM_CURSOR_CROSSHAIR)
+    defer {
+        if cursor != 0 { PreviewWindow.destroy_cursor(cursor) }
+    }
+    if cursor != 0 {
+        let _ = PreviewWindow.set_cursor(cursor)
+    }
     // Let SDL prefer an accelerated renderer and fall back if needed.
     let renderer = PreviewWindow.create_renderer(window, 0)
     if renderer == 0 { return false }
