@@ -57,6 +57,7 @@ priv fn draw_selection_size(renderer: u64, draft: DragDraft, view: Rect, pixels_
 }
 
 priv const TOPBAR_HEIGHT: i32 = 44
+priv const RECTANGLE_BUTTON: Rect = Rect { x: 8.0, y: 8.0, width: 128.0, height: 28.0 }
 
 @derive(Copy)
 priv struct EditorLayout {
@@ -90,11 +91,27 @@ priv fn update_editor_layout(window: u64, renderer: u64, view: Rect, mut layout:
     true
 }
 
+priv fn topbar_scale(layout: EditorLayout) -> f32 {
+    std.num.min(layout.density, std.num.min(layout.width / 312.0, layout.topbar / TOPBAR_HEIGHT.to_f32()))
+}
+
+priv fn over_rectangle_button(point: Point, layout: EditorLayout) -> bool {
+    let scale = topbar_scale(layout)
+    let button = RECTANGLE_BUTTON
+    point.x >= button.x * scale && point.x < (button.x + button.width) * scale &&
+        point.y >= button.y * scale && point.y < (button.y + button.height) * scale
+}
+
 priv fn draw_topbar(renderer: u64, layout: EditorLayout) -> bool needs { PreviewWindow } {
     if layout.width <= 0.0 || layout.topbar <= 0.0 { return true }
     let background: [f32; 4] = [0.0, 0.0, layout.width, layout.topbar]
-    let buttons: [f32; 12] = [8.0, 8.0, 88.0, 28.0, 104.0, 8.0, 72.0, 28.0, 184.0, 8.0, 80.0, 28.0]
-    let scale = std.num.min(layout.density, std.num.min(layout.width / 272.0, layout.topbar / TOPBAR_HEIGHT.to_f32()))
+    let button = RECTANGLE_BUTTON
+    let buttons: [f32; 12] = [
+        button.x, button.y, button.width, button.height,
+        144.0, 8.0, 72.0, 28.0,
+        224.0, 8.0, 80.0, 28.0,
+    ]
+    let scale = topbar_scale(layout)
     if !PreviewWindow.set_color(renderer, 34, 36, 40, 255) ||
         !PreviewWindow.fill_rects(renderer, background, 1) ||
         !PreviewWindow.set_scale(renderer, scale, scale) {
@@ -103,9 +120,9 @@ priv fn draw_topbar(renderer: u64, layout: EditorLayout) -> bool needs { Preview
     let drawn = PreviewWindow.set_color(renderer, 61, 65, 72, 255) &&
         PreviewWindow.fill_rects(renderer, buttons, 3) &&
         PreviewWindow.set_color(renderer, 230, 232, 235, 255) &&
-        PreviewWindow.draw_text(renderer, 12.0, 18.0, "Rectangulo\0") &&
-        PreviewWindow.draw_text(renderer, 116.0, 18.0, "Copiar\0") &&
-        PreviewWindow.draw_text(renderer, 196.0, 18.0, "Guardar\0")
+        PreviewWindow.draw_text(renderer, 16.0, 18.0, "Rectangulo (R)\0") &&
+        PreviewWindow.draw_text(renderer, 156.0, 18.0, "Copiar\0") &&
+        PreviewWindow.draw_text(renderer, 236.0, 18.0, "Guardar\0")
     let restored = PreviewWindow.set_scale(renderer, 1.0, 1.0)
     drawn && restored
 }
@@ -289,6 +306,7 @@ priv fn run_window(frame: image.Image, mut editor: Editor, crosshair: u64) -> Wi
     }
 
     let event = SdlEvent {}
+    let rectangle_pressed = false
     while wait_event(mut event) {
         // Apply a burst of input in order, then present only its latest state.
         let redraw = false
@@ -303,6 +321,16 @@ priv fn run_window(frame: image.Image, mut editor: Editor, crosshair: u64) -> Wi
                 },
                 .ArmAnnotation => arm_annotation(mut editor),
                 .Pointer(pointer) => {
+                    if !selecting {
+                        if pointer is .Press(point) {
+                            rectangle_pressed = over_rectangle_button(point, layout)
+                            if rectangle_pressed { continue }
+                        } else if pointer is .Release(point) && rectangle_pressed {
+                            rectangle_pressed = false
+                            if over_rectangle_button(point, layout) { arm_annotation(mut editor) }
+                            continue
+                        }
+                    }
                     if !selecting && layout.scale <= 0.0 { continue }
                     let image_pointer = if selecting { pointer } else { editor_pointer(pointer, layout) }
                     match handle_pointer(mut editor, image_pointer) {
