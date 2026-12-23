@@ -7,6 +7,7 @@ extern service PreviewWindow {
     fn destroy(window: u64) = "SDL_DestroyWindow"
     fn window_id(window: u64) -> u32 = "SDL_GetWindowID"
     fn create_system_cursor(kind: i32) -> u64 = "SDL_CreateSystemCursor"
+    fn default_cursor() -> u64 = "SDL_GetDefaultCursor"
     fn set_cursor(cursor: u64) -> bool = "SDL_SetCursor"
     fn destroy_cursor(cursor: u64) = "SDL_DestroyCursor"
     fn create_renderer(window: u64, name: u64) -> u64 = "SDL_CreateRenderer"

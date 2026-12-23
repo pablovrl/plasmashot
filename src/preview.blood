@@ -64,26 +64,28 @@ priv fn run_preview(frame: image.Image) -> bool needs { PreviewWindow } {
     if !PreviewWindow.init(SDL_INIT_VIDEO) { return false }
     defer PreviewWindow.quit()
 
-    let cursor = PreviewWindow.create_system_cursor(SDL_SYSTEM_CURSOR_CROSSHAIR)
+    let crosshair = PreviewWindow.create_system_cursor(SDL_SYSTEM_CURSOR_CROSSHAIR)
     defer {
-        if cursor != 0 { PreviewWindow.destroy_cursor(cursor) }
-    }
-    if cursor != 0 {
-        let _ = PreviewWindow.set_cursor(cursor)
+        if crosshair != 0 { PreviewWindow.destroy_cursor(crosshair) }
     }
     let editor = Editor { view: Rect { x: 0.0, y: 0.0, width: frame.w.to_f32(), height: frame.h.to_f32() } }
-    match run_window(frame, mut editor, SDL_WINDOW_FULLSCREEN | SDL_WINDOW_RESIZABLE) {
+    match run_window(frame, mut editor, SDL_WINDOW_FULLSCREEN | SDL_WINDOW_RESIZABLE, crosshair) {
         .Closed => true,
         .Failed => false,
-        .CropReady => run_window(frame, mut editor, SDL_WINDOW_RESIZABLE) is .Closed,
+        .CropReady => run_window(frame, mut editor, SDL_WINDOW_RESIZABLE, crosshair) is .Closed,
     }
 }
 
-priv fn run_window(frame: image.Image, mut editor: Editor, flags: u64) -> WindowResult needs { PreviewWindow } {
+priv fn run_window(frame: image.Image, mut editor: Editor, flags: u64, crosshair: u64) -> WindowResult needs { PreviewWindow } {
     let window = PreviewWindow.create(c"Screenshooter", 800, 500, flags)
     if window == 0 { return .Failed }
     defer PreviewWindow.destroy(window)
     let window_id = PreviewWindow.window_id(window)
+    let normal_cursor = PreviewWindow.default_cursor()
+    let cursor = if editor.mode == .Selection && crosshair != 0 { crosshair } else { normal_cursor }
+    if cursor != 0 {
+        let _ = PreviewWindow.set_cursor(cursor)
+    }
     // Let SDL prefer an accelerated renderer and fall back if needed.
     let renderer = PreviewWindow.create_renderer(window, 0)
     if renderer == 0 { return .Failed }
@@ -124,6 +126,14 @@ priv fn run_window(frame: image.Image, mut editor: Editor, flags: u64) -> Window
                     }
                 },
             }
+        }
+        let desired_cursor = if crosshair != 0 && (editor.mode == .Selection || editor.annotation_armed) {
+            crosshair
+        } else {
+            normal_cursor
+        }
+        if desired_cursor != 0 && desired_cursor != cursor && PreviewWindow.set_cursor(desired_cursor) {
+            cursor = desired_cursor
         }
         if redraw && !draw_preview(renderer, texture, editor) { return .Failed }
     }

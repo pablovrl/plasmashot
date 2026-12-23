@@ -12,6 +12,7 @@ Package {
             "SDL_DestroyWindow",
             "SDL_GetWindowID",
             "SDL_CreateSystemCursor",
+            "SDL_GetDefaultCursor",
             "SDL_SetCursor",
             "SDL_DestroyCursor",
             "SDL_CreateRenderer",
