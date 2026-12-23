@@ -10,6 +10,8 @@ Package {
             "SDL_Quit",
             "SDL_GetPrimaryDisplay",
             "SDL_GetDisplayBounds",
+            "SDL_GetDisplayUsableBounds",
+            "SDL_GetDesktopDisplayMode",
             "SDL_CreateWindow",
             "SDL_SyncWindow",
             "SDL_DestroyWindow",

@@ -5,6 +5,8 @@ extern service PreviewWindow {
     fn quit() = "SDL_Quit"
     fn primary_display() -> u32 = "SDL_GetPrimaryDisplay"
     fn display_bounds(display: u32, @ptr mut rect: [i32]) -> bool = "SDL_GetDisplayBounds"
+    fn display_usable_bounds(display: u32, @ptr mut rect: [i32]) -> bool = "SDL_GetDisplayUsableBounds"
+    fn desktop_display_mode(display: u32) -> u64 = "SDL_GetDesktopDisplayMode"
     fn create(title: std.ffi.CStr, width: i32, height: i32, flags: u64) -> u64 = "SDL_CreateWindow"
     fn sync(window: u64) -> bool = "SDL_SyncWindow"
     fn destroy(window: u64) = "SDL_DestroyWindow"
@@ -37,6 +39,7 @@ extern service PreviewWindow {
 priv const SDL_INIT_VIDEO: u32 = 0x20
 priv const SDL_WINDOW_FULLSCREEN: u64 = 0x01
 priv const SDL_WINDOW_RESIZABLE: u64 = 0x20
+priv const SDL_WINDOW_HIGH_PIXEL_DENSITY: u64 = 0x2000
 priv const SDL_SYSTEM_CURSOR_CROSSHAIR: i32 = 3
 priv const SDL_PIXELFORMAT_RGBA32: u32 = 0x16762004
 priv const SDL_TEXTUREACCESS_STATIC: i32 = 0

@@ -92,6 +92,54 @@ priv fn draw_preview(renderer: u64, texture: u64, editor: Editor) -> bool needs 
 @derive(Copy)
 priv enum WindowResult { Closed, CropReady, Failed }
 
+priv fn fit_editor_size(view: Rect, density: f32, available_width: i32, available_height: i32) -> [i32; 2] {
+    let max_width = std.num.max(1, (available_width.to_f32() * 0.9).floor().to_i32())
+    let max_height = std.num.max(1, (available_height.to_f32() * 0.9).floor().to_i32())
+    let scale = std.num.min(1.0 / density, std.num.min(max_width.to_f32() / view.width, max_height.to_f32() / view.height))
+    let width = (view.width * scale + 0.5).floor().to_i32()
+    let height = (view.height * scale + 0.5).floor().to_i32()
+    [
+        std.num.min(max_width, std.num.max(640, width)),
+        std.num.min(max_height, std.num.max(480, height)),
+    ]
+}
+
+test "editor opens at native pixel size or scales down to fit the monitor" {
+    let crop = Rect { x: 120.0, y: 80.0, width: 1600.0, height: 1000.0 }
+    assert fit_editor_size(crop, 1.0, 1920, 1200) == [1600, 1000]
+    assert fit_editor_size(crop, 2.0, 1920, 1200) == [800, 500]
+
+    let large_crop = Rect { x: 0.0, y: 0.0, width: 3000.0, height: 2000.0 }
+    assert fit_editor_size(large_crop, 1.0, 1920, 1080) == [1458, 972]
+}
+
+test "small crops open at the minimum editor size when the monitor has room" {
+    let crop = Rect { x: 0.0, y: 0.0, width: 80.0, height: 60.0 }
+    assert fit_editor_size(crop, 1.0, 1920, 1080) == [640, 480]
+    assert fit_editor_size(crop, 1.0, 300, 250) == [270, 225]
+}
+
+priv fn create_editor_window(view: Rect) -> u64 needs { PreviewWindow, std.Unsafe } {
+    let display = PreviewWindow.primary_display()
+    let bounds: [i32; 4] = [0, 0, 0, 0]
+    if !PreviewWindow.display_usable_bounds(display, mut bounds) &&
+       !PreviewWindow.display_bounds(display, mut bounds) {
+        bounds[2] = 800
+        bounds[3] = 500
+    }
+    let mode = PreviewWindow.desktop_display_mode(display)
+    let density = if mode == 0 {
+        1.0
+    } else {
+        // SDL_DisplayMode.pixel_density follows four 32-bit fields.
+        let reported = std.ffi.Ptr.from_raw<f32>(mode).read_at(4)
+        if reported > 0.0 { reported } else { 1.0 }
+    }
+    let size = fit_editor_size(view, density, bounds[2], bounds[3])
+    PreviewWindow.create(c"Screenshooter", size[0], size[1],
+        SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY)
+}
+
 priv fn run_preview(frame: image.Image) -> bool needs { PreviewWindow, OverlayHost, std.Unsafe } {
     if !PreviewWindow.init(SDL_INIT_VIDEO) { return false }
     defer PreviewWindow.quit()
@@ -126,7 +174,7 @@ priv fn run_window(frame: image.Image, mut editor: Editor, crosshair: u64) -> Wi
                 SDL_WINDOW_FULLSCREEN | SDL_WINDOW_RESIZABLE)
         }
     } else {
-        PreviewWindow.create(c"Screenshooter", 800, 500, SDL_WINDOW_RESIZABLE)
+        create_editor_window(editor.view)
     }
     if window == 0 { return .Failed }
     defer destroy_preview(window)
