@@ -48,3 +48,8 @@ To check whether the screenshot portal is reachable from your desktop session, r
 ```sh
 ./plasmashot --portal-version
 ```
+
+## License
+
+PlasmaShot is licensed under the [MIT License](LICENSE). The RPM also includes
+license notices for bundled Blood code.

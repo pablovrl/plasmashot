@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=PlasmaShot
+Comment=Capture and edit screenshots on KDE Plasma
+Exec=plasmashot
+Icon=applets-screenshooter
+Terminal=false
+Categories=Graphics;
