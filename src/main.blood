@@ -15,7 +15,7 @@ priv fn portal_probe() -> u8 needs { ScreenshotPortal, std.sys.Stdio } fails { s
 }
 
 pub fn main() -> u8 fails { std.sys.IoError } {
-    provide { std.sys.Host, ScreenshotPortal, std.Unsafe, std.mem.Arena, PreviewWindow, OverlayHost } {
+    provide { std.sys.Host, ScreenshotPortal, std.Unsafe, std.mem.Arena, PreviewWindow, OverlayHost, Clipboard } {
         let args = std.os.args()
         if args.len() == 1 && args[0] == "--portal-version" {
             return portal_probe()?

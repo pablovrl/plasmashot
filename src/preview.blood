@@ -13,25 +13,37 @@ priv fn editor_pointer(pointer: PointerEvent, layout: EditorLayout) -> PointerEv
 }
 
 @derive(Copy)
-priv enum WindowResult { Closed, CropReady, Failed }
+priv enum WindowResult { Closed, CropReady, Copied, Failed }
 
-priv fn run_preview(frame: image.Image) -> bool needs { PreviewWindow, OverlayHost, std.Unsafe } {
+priv fn run_preview(frame: image.Image) -> bool needs { PreviewWindow, OverlayHost, Clipboard, std.Unsafe, std.sys.Stdio } {
     if !PreviewWindow.init(SDL_INIT_VIDEO) { return false }
     defer PreviewWindow.quit()
+    let released_event = PreviewWindow.register_events(1)
 
     let crosshair = PreviewWindow.create_system_cursor(SDL_SYSTEM_CURSOR_CROSSHAIR)
     defer {
         if crosshair != 0 { PreviewWindow.destroy_cursor(crosshair) }
     }
     let editor = Editor { view: Rect { x: 0.0, y: 0.0, width: frame.w.to_f32(), height: frame.h.to_f32() } }
-    match run_window(frame, mut editor, crosshair) {
+    match run_window(frame, mut editor, crosshair, released_event) {
         .Closed => true,
-        .Failed => false,
-        .CropReady => run_window(frame, mut editor, crosshair) is .Closed,
+        .CropReady => match run_window(frame, mut editor, crosshair, released_event) {
+            .Copied => {
+                // The editor is gone; keep SDL serving the clipboard until it loses ownership.
+                let event = SdlEvent {}
+                while wait_event(mut event) {
+                    if (event.words[0] & 0xffffffff).to_u32() == released_event { break }
+                }
+                true
+            },
+            .Closed => true,
+            _ => false,
+        },
+        _ => false,
     }
 }
 
-priv fn run_window(frame: image.Image, mut editor: Editor, crosshair: u64) -> WindowResult needs { PreviewWindow, OverlayHost, std.Unsafe } {
+priv fn run_window(frame: image.Image, mut editor: Editor, crosshair: u64, released_event: u32) -> WindowResult needs { PreviewWindow, OverlayHost, Clipboard, std.Unsafe, std.sys.Stdio } {
     let selecting = editor.mode == .Selection
     let overlay_active = false
     let window = if selecting {
@@ -97,6 +109,13 @@ priv fn run_window(frame: image.Image, mut editor: Editor, crosshair: u64) -> Wi
                     redraw = true
                 },
                 .ArmAnnotation => arm_annotation(mut editor),
+                .CopyImage => {
+                    if !selecting {
+                        if released_event != 0 && copy_editor_image(frame, editor, released_event) { return .Copied }
+                        if released_event != 0 { PreviewWindow.flush_event(released_event) }
+                        std.sys.Stdio.eprintln("No se pudo copiar la imagen al portapapeles.")
+                    }
+                },
                 .Pointer(pointer) => {
                     if !selecting {
                         if pointer is .Press(point) {
@@ -131,7 +150,7 @@ priv fn run_window(frame: image.Image, mut editor: Editor, crosshair: u64) -> Wi
     .Failed
 }
 
-priv fn open_preview(path: str) -> u8 needs { PreviewWindow, OverlayHost, std.Unsafe, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+priv fn open_preview(path: str) -> u8 needs { PreviewWindow, OverlayHost, Clipboard, std.Unsafe, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     let png = std.sys.Fs.read(path)?
     let frame = try { image.png_decode(png, image.Caps.default(), .Libpng)? } catch {
         error => {

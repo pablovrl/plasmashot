@@ -1,0 +1,78 @@
+namespace screenshooter
+
+extern service Clipboard {
+    fn set(callback: u64, cleanup: u64, data: u64, @ptr types: [u64], count: u64) -> bool = "SDL_SetClipboardData"
+    fn copy_bytes(destination: u64, @ptr bytes: [u8], size: u64) -> u64 = "SDL_memcpy"
+    @c_symbol("screenshooter_clipboard_data")
+    fn data_callback() -> std.ffi.CFn<fn(u64, u64, u64) -> u64>
+    @c_symbol("screenshooter_clipboard_cleanup")
+    fn cleanup_callback() -> std.ffi.CFn<fn(u64)>
+}
+
+@c_fn("screenshooter_clipboard_data")
+pub fn clipboard_data(data: u64, mime: u64, size: u64) -> u64 {
+    provide { OverlayHost, std.Unsafe } {
+        if mime == 0 || OverlayHost.compare(mime, c"image/png") != 0 { return 0 }
+        let header = std.ffi.Ptr.from_raw<u64>(data)
+        std.ffi.MutPtr.from_raw<u64>(size).write(header.read())
+        header.add(2).raw()
+    }
+}
+
+@c_fn("screenshooter_clipboard_cleanup")
+pub fn clipboard_cleanup(data: u64) {
+    provide { OverlayHost, std.Unsafe } {
+        let event = SdlEvent {}
+        event.words[0] = std.ffi.Ptr.from_raw<u64>(data).read_at(1)
+        let _ = OverlayHost.push_event(mut event.words)
+        OverlayHost.free(data)
+    }
+}
+
+priv fn editor_image(frame: image.Image, editor: Editor) -> image.Image {
+    let view = editor.view
+    let width = view.width.to_u64()
+    let height = view.height.to_u64()
+    let pitch = width * 4
+    let pixels: Vec<u8> = Vec.filled(pitch * height, 0)
+    let x = view.x.to_u64()
+    let y = view.y.to_u64()
+    for row in 0..height {
+        let source = ((y + row) * frame.w.to_u64() + x) * 4
+        pixels.items.copy_from_slice(row * pitch, frame.pixels, source, pitch)
+    }
+    for annotation in editor.annotations {
+        let edges = outline_edges(relative_to(annotation, view), ANNOTATION_STROKE)
+        // Fill the pixels whose centers fall inside each edge.
+        for edge in 0..4 {
+            let index = edge * 4
+            let left = (edges[index] - 0.5).ceil().to_u64()
+            let top = (edges[index + 1] - 0.5).ceil().to_u64()
+            let right = std.num.min(width, (edges[index] + edges[index + 2] - 0.5).ceil().to_u64())
+            let bottom = std.num.min(height, (edges[index + 1] + edges[index + 3] - 0.5).ceil().to_u64())
+            for row in top..bottom {
+                for col in left..right {
+                    let offset = row * pitch + col * 4
+                    pixels.items.copy_from_slice(offset, ANNOTATION_COLOR, 0, 4)
+                }
+            }
+        }
+    }
+    image.Image { w: width.to_u32(), h: height.to_u32(), pixels }
+}
+
+priv fn copy_editor_image(frame: image.Image, editor: Editor, released_event: u32) -> bool needs { Clipboard, OverlayHost, std.Unsafe } {
+    let png = try { image.png_encode(editor_image(frame, editor))? } catch {
+        _ => { return false },
+    }
+    // SDL owns the allocation through the cleanup callback, including on failure.
+    let data = OverlayHost.allocate(1, 16 + png.len())
+    if data == 0 { return false }
+    let header = std.ffi.MutPtr.from_raw<u64>(data)
+    header.write(png.len())
+    header.add(1).write(released_event.to_u64())
+    let _ = Clipboard.copy_bytes(header.add(2).raw(), png, png.len())
+    // SDL expects an array of raw char pointers, not Blood's CStr values.
+    let types: [u64; 1] = [c"image/png".as_ptr()]
+    Clipboard.set(Clipboard.data_callback().raw(), Clipboard.cleanup_callback().raw(), data, types, 1)
+}

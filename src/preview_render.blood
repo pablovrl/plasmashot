@@ -1,15 +1,21 @@
 namespace screenshooter
 
-priv fn draw_outline(renderer: u64, rect: Rect, stroke: f32) -> bool needs { PreviewWindow } {
+priv const ANNOTATION_STROKE: f32 = 3.0
+priv const ANNOTATION_COLOR: [u8; 4] = [255, 32, 32, 255]
+
+priv fn outline_edges(rect: Rect, stroke: f32) -> [f32; 16] {
     let horizontal = std.num.min(stroke, rect.height)
     let vertical = std.num.min(stroke, rect.width)
-    let edges: [f32; 16] = [
+    [
         rect.x, rect.y, rect.width, horizontal,
         rect.x, rect.y + rect.height - horizontal, rect.width, horizontal,
         rect.x, rect.y, vertical, rect.height,
         rect.x + rect.width - vertical, rect.y, vertical, rect.height,
     ]
-    PreviewWindow.fill_rects(renderer, edges, 4)
+}
+
+priv fn draw_outline(renderer: u64, rect: Rect, stroke: f32) -> bool needs { PreviewWindow } {
+    PreviewWindow.fill_rects(renderer, outline_edges(rect, stroke), 4)
 }
 
 priv fn shade_selection(renderer: u64, view: Rect, revealed: Option<Rect>) -> bool needs { PreviewWindow } {
@@ -94,13 +100,14 @@ priv fn editor_to_screen(rect: Rect, view: Rect, layout: EditorLayout) -> Rect {
 priv fn draw_editor(renderer: u64, texture: u64, editor: Editor, layout: EditorLayout, source: [f32; 4]) -> bool needs { PreviewWindow } {
     if layout.scale > 0.0 {
         let image: [f32; 4] = [layout.image.x, layout.image.y, layout.image.width, layout.image.height]
+        let color = ANNOTATION_COLOR
         if !PreviewWindow.render_texture(renderer, texture, source, .Some(image)) ||
-            !PreviewWindow.set_color(renderer, 255, 32, 32, 255) { return false }
+            !PreviewWindow.set_color(renderer, color[0], color[1], color[2], color[3]) { return false }
         for rect in editor.annotations {
-            if !draw_outline(renderer, editor_to_screen(rect, editor.view, layout), 3.0) { return false }
+            if !draw_outline(renderer, editor_to_screen(rect, editor.view, layout), ANNOTATION_STROKE) { return false }
         }
         if editor.draft is .Some(draft) && has_area(draft.bounds) &&
-            !draw_outline(renderer, editor_to_screen(draft.bounds, editor.view, layout), 3.0) { return false }
+            !draw_outline(renderer, editor_to_screen(draft.bounds, editor.view, layout), ANNOTATION_STROKE) { return false }
     }
     draw_topbar(renderer, layout)
 }

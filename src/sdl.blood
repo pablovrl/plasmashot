@@ -35,6 +35,8 @@ extern service PreviewWindow {
     fn present(renderer: u64) -> bool = "SDL_RenderPresent"
     fn wait_event(@ptr mut event: [u64]) -> bool = "SDL_WaitEvent"
     fn poll_event(@ptr mut event: [u64]) -> bool = "SDL_PollEvent"
+    fn register_events(count: i32) -> u32 = "SDL_RegisterEvents"
+    fn flush_event(kind: u32) = "SDL_FlushEvent"
 }
 
 priv const SDL_INIT_VIDEO: u32 = 0x20
@@ -56,6 +58,9 @@ priv const SDL_EVENT_MOUSE_BUTTON_DOWN: u32 = 0x401
 priv const SDL_EVENT_MOUSE_BUTTON_UP: u32 = 0x402
 priv const SDL_KEY_ESCAPE: u32 = 27
 priv const SDL_KEY_R: u32 = 114
+priv const SDL_KEY_C: u32 = 99
+priv const SDL_KMOD_CTRL: u64 = 0x00c0
+priv const SDL_KMOD_OTHER_SHORTCUT: u64 = 0x0f03
 priv const SDL_BUTTON_LEFT: u64 = 1
 
 priv struct SdlEvent {
@@ -64,7 +69,7 @@ priv struct SdlEvent {
 }
 
 @derive(Copy)
-priv enum PreviewEvent { Ignore, Close, Redraw, ArmAnnotation, Pointer(PointerEvent) }
+priv enum PreviewEvent { Ignore, Close, Redraw, ArmAnnotation, CopyImage, Pointer(PointerEvent) }
 
 priv fn wait_event(mut event: SdlEvent) -> bool needs { PreviewWindow } {
     PreviewWindow.wait_event(mut event.words)
@@ -86,6 +91,9 @@ priv fn decode_event(mut event: SdlEvent, renderer: u64, window_id: u32) -> Prev
         let key = (event.words[3] >> 32).to_u32()
         if key == SDL_KEY_ESCAPE { return .Close }
         if key == SDL_KEY_R { return .ArmAnnotation }
+        let modifiers = event.words[4] & 0xffff
+        if key == SDL_KEY_C && (modifiers & SDL_KMOD_CTRL) != 0 &&
+            (modifiers & SDL_KMOD_OTHER_SHORTCUT) == 0 { return .CopyImage }
     }
     let motion = kind == SDL_EVENT_MOUSE_MOTION
     let button = kind == SDL_EVENT_MOUSE_BUTTON_DOWN || kind == SDL_EVENT_MOUSE_BUTTON_UP
