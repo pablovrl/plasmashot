@@ -1,4 +1,4 @@
-namespace screenshooter
+namespace plasmashot
 
 priv fn portal_probe() -> u8 needs { ScreenshotPortal, std.sys.Stdio } fails { std.sys.IoError } {
     try {
@@ -21,7 +21,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
             return portal_probe()?
         }
         if args.len() > 1 {
-            std.sys.Stdio.eprintln("Uso: blood run -- [ruta.png | --portal-version]")
+            std.sys.Stdio.eprintln("Uso: plasmashot [ruta.png | --portal-version]")
             return 2
         }
         let path = if args.len() == 1 {

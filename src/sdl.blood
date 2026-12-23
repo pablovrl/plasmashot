@@ -1,4 +1,4 @@
-namespace screenshooter
+namespace plasmashot
 
 extern service PreviewWindow {
     fn init(flags: u32) -> bool = "SDL_Init"

@@ -1,15 +1,15 @@
-namespace screenshooter
+namespace plasmashot
 
 extern service Clipboard {
     fn set(callback: u64, cleanup: u64, data: u64, @ptr types: [u64], count: u64) -> bool = "SDL_SetClipboardData"
     fn copy_bytes(destination: u64, @ptr bytes: [u8], size: u64) -> u64 = "SDL_memcpy"
-    @c_symbol("screenshooter_clipboard_data")
+    @c_symbol("plasmashot_clipboard_data")
     fn data_callback() -> std.ffi.CFn<fn(u64, u64, u64) -> u64>
-    @c_symbol("screenshooter_clipboard_cleanup")
+    @c_symbol("plasmashot_clipboard_cleanup")
     fn cleanup_callback() -> std.ffi.CFn<fn(u64)>
 }
 
-@c_fn("screenshooter_clipboard_data")
+@c_fn("plasmashot_clipboard_data")
 pub fn clipboard_data(data: u64, mime: u64, size: u64) -> u64 {
     provide { OverlayHost, std.Unsafe } {
         if mime == 0 { return 0 }
@@ -26,7 +26,7 @@ pub fn clipboard_data(data: u64, mime: u64, size: u64) -> u64 {
     }
 }
 
-@c_fn("screenshooter_clipboard_cleanup")
+@c_fn("plasmashot_clipboard_cleanup")
 pub fn clipboard_cleanup(data: u64) {
     provide { OverlayHost, std.Unsafe } {
         let event = SdlEvent {}

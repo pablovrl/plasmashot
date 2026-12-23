@@ -1,4 +1,4 @@
-namespace screenshooter
+namespace plasmashot
 
 @derive(Copy)
 priv struct Point { x: f32, y: f32 }

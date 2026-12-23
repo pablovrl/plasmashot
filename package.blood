@@ -1,8 +1,8 @@
 Package {
-    name: "screenshooter"
+    name: "plasmashot"
     version: "0.1.0"
     src: "src"
-    entry: "screenshooter.main"
+    entry: "plasmashot.main"
     deps: [Dep { name: "image", source: .Blood }]
     ffi: Ffi {
         symbols: [
@@ -23,8 +23,8 @@ Package {
             "wl_registry_interface",
             "wl_surface_interface",
             "wl_output_interface",
-            "screenshooter_registry_event",
-            "screenshooter_layer_event",
+            "plasmashot_registry_event",
+            "plasmashot_layer_event",
             "SDL_calloc",
             "SDL_free",
             "SDL_GetGlobalProperties",
@@ -69,8 +69,8 @@ Package {
             "SDL_FlushEvent",
             "SDL_SetClipboardData",
             "SDL_memcpy",
-            "screenshooter_clipboard_data",
-            "screenshooter_clipboard_cleanup",
+            "plasmashot_clipboard_data",
+            "plasmashot_clipboard_cleanup",
             "sd_bus_open_user",
             "sd_bus_unref",
             "sd_bus_get_property_trivial",

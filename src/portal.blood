@@ -1,4 +1,4 @@
-namespace screenshooter
+namespace plasmashot
 
 // Opaque sd-bus handles and pointer slots use the 64-bit Linux ABI.
 extern service ScreenshotPortal {
@@ -103,7 +103,7 @@ priv fn send_request(bus: u64, expected_path: str) needs { ScreenshotPortal, std
     require_ok(ScreenshotPortal.open_container(message, 'e', c"sv"))?
     require_ok(ScreenshotPortal.append(message, 's', "handle_token\0"))?
     require_ok(ScreenshotPortal.open_container(message, 'v', c"s"))?
-    require_ok(ScreenshotPortal.append(message, 's', "screenshooter_capture\0"))?
+    require_ok(ScreenshotPortal.append(message, 's', "plasmashot_capture\0"))?
     require_ok(ScreenshotPortal.close_container(message))?
     require_ok(ScreenshotPortal.close_container(message))?
     require_ok(ScreenshotPortal.close_container(message))?
@@ -123,7 +123,7 @@ priv fn request_capture() -> Option<str> needs { ScreenshotPortal, std.Unsafe, s
     require_ok(ScreenshotPortal.unique_name(bus, mut name))?
     let sender = read_string(name[0])?
     let component = sender[1..sender.len()].clone().replace(".", "_")
-    let path = "/org/freedesktop/portal/desktop/request/$component/screenshooter_capture"
+    let path = "/org/freedesktop/portal/desktop/request/$component/plasmashot_capture"
     let rule = "type='signal',sender='org.freedesktop.portal.Desktop',interface='org.freedesktop.portal.Request',member='Response',path='$path'"
     // A callback-free match leaves the signal available to sd_bus_process.
     require_ok(ScreenshotPortal.subscribe(bus, 0, std.ffi.CStr.from_str(rule)?, 0, 0))?

@@ -1,4 +1,4 @@
-namespace screenshooter
+namespace plasmashot
 
 priv const TOPBAR_HEIGHT: i32 = 44
 priv const RECTANGLE_BUTTON: Rect = Rect { x: 8.0, y: 8.0, width: 28.0, height: 28.0 }
@@ -78,7 +78,7 @@ priv fn create_editor_window(view: Rect) -> u64 needs { PreviewWindow, std.Unsaf
         if reported > 0.0 { reported } else { 1.0 }
     }
     let size = fit_editor_size(view, density, bounds[2], bounds[3])
-    PreviewWindow.create(c"Screenshooter", size[0], size[1],
+    PreviewWindow.create(c"PlasmaShot", size[0], size[1],
         SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY)
 }
 

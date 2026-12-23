@@ -1,4 +1,4 @@
-namespace screenshooter
+namespace plasmashot
 
 priv const ANNOTATION_STROKE: f32 = 3.0
 priv const ANNOTATION_COLOR: [u8; 4] = [255, 32, 32, 255]

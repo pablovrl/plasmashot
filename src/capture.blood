@@ -1,4 +1,4 @@
-namespace screenshooter
+namespace plasmashot
 
 priv fn hex_digit(byte: u8) -> u8 fails { std.Malformed } {
     if byte >= '0' && byte <= '9' { return byte - '0' }

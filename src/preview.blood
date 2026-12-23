@@ -1,4 +1,4 @@
-namespace screenshooter
+namespace plasmashot
 
 priv fn editor_point(point: Point, layout: EditorLayout) -> Point {
     Point { x: (point.x - layout.image.x) / layout.scale, y: (point.y - layout.image.y) / layout.scale }
@@ -57,7 +57,7 @@ priv fn run_window(frame: image.Image, mut editor: Editor, crosshair: u64, relea
             overlay_active = true
             overlay
         } else {
-            PreviewWindow.create(c"Screenshooter", bounds[2], bounds[3],
+            PreviewWindow.create(c"PlasmaShot", bounds[2], bounds[3],
                 SDL_WINDOW_FULLSCREEN | SDL_WINDOW_RESIZABLE)
         }
     } else {

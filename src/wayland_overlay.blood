@@ -1,4 +1,4 @@
-namespace screenshooter
+namespace plasmashot
 
 extern service OverlayHost {
     fn compare(left: u64, right: std.ffi.CStr) -> i32 = "strcmp"
@@ -17,9 +17,9 @@ extern service OverlayHost {
     fn resize(window: u64, width: i32, height: i32) -> bool = "SDL_SetWindowSize"
     fn video_driver() -> u64 = "SDL_GetCurrentVideoDriver"
     fn push_event(@ptr mut event: [u64]) -> bool = "SDL_PushEvent"
-    @c_symbol("screenshooter_registry_event")
+    @c_symbol("plasmashot_registry_event")
     fn registry_callback() -> std.ffi.CFn<fn(u64, u64, u32, u64, u64) -> i32>
-    @c_symbol("screenshooter_layer_event")
+    @c_symbol("plasmashot_layer_event")
     fn layer_callback() -> std.ffi.CFn<fn(u64, u64, u32, u64, u64) -> i32>
     @c_symbol("wl_registry_interface")
     fn registry_type() -> std.ffi.Ptr<u8>
@@ -45,7 +45,7 @@ priv struct OverlayState {
     closed: bool,
 }
 
-@c_fn("screenshooter_registry_event")
+@c_fn("plasmashot_registry_event")
 pub fn registry_event(context: u64, _target: u64, opcode: u32, _message: u64, arguments: u64) -> i32 {
     provide { OverlayHost, std.Unsafe } {
         if opcode == 0 {
@@ -61,7 +61,7 @@ pub fn registry_event(context: u64, _target: u64, opcode: u32, _message: u64, ar
     }
 }
 
-@c_fn("screenshooter_layer_event")
+@c_fn("plasmashot_layer_event")
 pub fn layer_event(context: u64, layer: u64, opcode: u32, _message: u64, arguments: u64) -> i32 {
     provide { OverlayHost, PreviewWindow, std.Unsafe } {
         let pointer = std.ffi.MutPtr.from_raw<OverlayState>(context)
@@ -189,7 +189,7 @@ priv fn configure_layer(context: u64, display: u64,
     if OverlayHost.roundtrip(display) < 0 { return 0 }
     state = pointer.read()
     if !state.configured || state.closed ||
-       !OverlayHost.set_pointer(props, c"screenshooter.wayland.overlay", context) { return 0 }
+       !OverlayHost.set_pointer(props, c"plasmashot.wayland.overlay", context) { return 0 }
     window
 }
 
@@ -230,6 +230,6 @@ priv fn create_overlay(monitor: u32, width: i32, height: i32) -> u64 needs { Ove
 }
 
 priv fn destroy_preview(window: u64) needs { OverlayHost, PreviewWindow, std.Unsafe } {
-    let context = OverlayHost.get_pointer(OverlayHost.window_properties(window), c"screenshooter.wayland.overlay", 0)
+    let context = OverlayHost.get_pointer(OverlayHost.window_properties(window), c"plasmashot.wayland.overlay", 0)
     if context != 0 { destroy_overlay(context) } else { PreviewWindow.destroy(window) }
 }
