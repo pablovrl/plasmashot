@@ -62,27 +62,29 @@ priv fn draw_selection_size(renderer: u64, draft: DragDraft, view: Rect, pixels_
     drawn && restored
 }
 
-priv fn draw_topbar(renderer: u64, layout: EditorLayout) -> bool needs { PreviewWindow } {
+priv fn draw_topbar(renderer: u64, layout: EditorLayout, highlight_rectangle: bool) -> bool needs { PreviewWindow } {
     if layout.width <= 0.0 || layout.topbar <= 0.0 { return true }
     let background: [f32; 4] = [0.0, 0.0, layout.width, layout.topbar]
     let button = RECTANGLE_BUTTON
-    let buttons: [f32; 12] = [
-        button.x, button.y, button.width, button.height,
-        144.0, 8.0, 72.0, 28.0,
-        224.0, 8.0, 80.0, 28.0,
-    ]
+    let icon_width = 20.0
+    let icon_height = 14.0
+    let rectangle_icon = Rect {
+        x: button.x + (button.width - icon_width) / 2.0,
+        y: button.y + (button.height - icon_height) / 2.0,
+        width: icon_width,
+        height: icon_height,
+    }
+    let button_background: [f32; 4] = [button.x, button.y, button.width, button.height]
     let scale = topbar_scale(layout)
     if !PreviewWindow.set_color(renderer, 34, 36, 40, 255) ||
         !PreviewWindow.fill_rects(renderer, background, 1) ||
         !PreviewWindow.set_scale(renderer, scale, scale) {
         return false
     }
-    let drawn = PreviewWindow.set_color(renderer, 61, 65, 72, 255) &&
-        PreviewWindow.fill_rects(renderer, buttons, 3) &&
+    let drawn = (!highlight_rectangle || (PreviewWindow.set_color(renderer, 61, 65, 72, 255) &&
+        PreviewWindow.fill_rects(renderer, button_background, 1))) &&
         PreviewWindow.set_color(renderer, 230, 232, 235, 255) &&
-        PreviewWindow.draw_text(renderer, 16.0, 18.0, "Rectangulo (R)\0") &&
-        PreviewWindow.draw_text(renderer, 156.0, 18.0, "Copiar\0") &&
-        PreviewWindow.draw_text(renderer, 236.0, 18.0, "Guardar\0")
+        draw_outline(renderer, rectangle_icon, 2.0)
     let restored = PreviewWindow.set_scale(renderer, 1.0, 1.0)
     drawn && restored
 }
@@ -97,7 +99,7 @@ priv fn editor_to_screen(rect: Rect, view: Rect, layout: EditorLayout) -> Rect {
     }
 }
 
-priv fn draw_editor(renderer: u64, texture: u64, editor: Editor, layout: EditorLayout, source: [f32; 4]) -> bool needs { PreviewWindow } {
+priv fn draw_editor(renderer: u64, texture: u64, editor: Editor, layout: EditorLayout, source: [f32; 4], rectangle_hovered: bool) -> bool needs { PreviewWindow } {
     if layout.scale > 0.0 {
         let image: [f32; 4] = [layout.image.x, layout.image.y, layout.image.width, layout.image.height]
         let color = ANNOTATION_COLOR
@@ -109,10 +111,10 @@ priv fn draw_editor(renderer: u64, texture: u64, editor: Editor, layout: EditorL
         if editor.draft is .Some(draft) && has_area(draft.bounds) &&
             !draw_outline(renderer, editor_to_screen(draft.bounds, editor.view, layout), ANNOTATION_STROKE) { return false }
     }
-    draw_topbar(renderer, layout)
+    draw_topbar(renderer, layout, rectangle_hovered || editor.annotation_armed)
 }
 
-priv fn draw_preview(renderer: u64, texture: u64, editor: Editor, layout: EditorLayout) -> bool needs { PreviewWindow } {
+priv fn draw_preview(renderer: u64, texture: u64, editor: Editor, layout: EditorLayout, rectangle_hovered: bool) -> bool needs { PreviewWindow } {
     let view = editor.view
     let source: [f32; 4] = [view.x, view.y, view.width, view.height]
     if !PreviewWindow.set_color(renderer, 24, 24, 24, 255) ||
@@ -120,7 +122,7 @@ priv fn draw_preview(renderer: u64, texture: u64, editor: Editor, layout: Editor
         return false
     }
     if editor.mode == .Editing {
-        return draw_editor(renderer, texture, editor, layout, source) && PreviewWindow.present(renderer)
+        return draw_editor(renderer, texture, editor, layout, source, rectangle_hovered) && PreviewWindow.present(renderer)
     }
     if !PreviewWindow.render_texture(renderer, texture, source, .None) { return false }
     let viewport: [f32; 4] = [0.0, 0.0, 0.0, 0.0]

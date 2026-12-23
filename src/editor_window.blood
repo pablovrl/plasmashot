@@ -1,7 +1,7 @@
 namespace screenshooter
 
 priv const TOPBAR_HEIGHT: i32 = 44
-priv const RECTANGLE_BUTTON: Rect = Rect { x: 8.0, y: 8.0, width: 128.0, height: 28.0 }
+priv const RECTANGLE_BUTTON: Rect = Rect { x: 8.0, y: 8.0, width: 28.0, height: 28.0 }
 
 @derive(Copy)
 priv struct EditorLayout {
@@ -36,7 +36,9 @@ priv fn update_editor_layout(window: u64, renderer: u64, view: Rect, mut layout:
 }
 
 priv fn topbar_scale(layout: EditorLayout) -> f32 {
-    std.num.min(layout.density, std.num.min(layout.width / 312.0, layout.topbar / TOPBAR_HEIGHT.to_f32()))
+    let button = RECTANGLE_BUTTON
+    let toolbar_width = button.width + 2.0 * button.x
+    std.num.min(layout.density, std.num.min(layout.width / toolbar_width, layout.topbar / TOPBAR_HEIGHT.to_f32()))
 }
 
 priv fn over_rectangle_button(point: Point, layout: EditorLayout) -> bool {

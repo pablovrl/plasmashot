@@ -90,20 +90,26 @@ priv fn run_window(frame: image.Image, mut editor: Editor, crosshair: u64, relea
         (selecting && !PreviewWindow.set_presentation(renderer, view_width, view_height, SDL_LOGICAL_PRESENTATION_LETTERBOX)) ||
         (!selecting && !update_editor_layout(window, renderer, editor.view, mut layout)) ||
         !PreviewWindow.set_blend_mode(renderer, SDL_BLENDMODE_BLEND) ||
-        !draw_preview(renderer, texture, editor, layout) {
+        !draw_preview(renderer, texture, editor, layout, false) {
         return .Failed
     }
 
     let event = SdlEvent {}
     let rectangle_pressed = false
+    let rectangle_hovered = false
     while wait_event(mut event) {
         // Apply a burst of input in order, then present only its latest state.
         let redraw = false
+        let was_annotation_armed = editor.annotation_armed
         for index in 0..64 {
             if index > 0 && !poll_event(mut event) { break }
             match decode_event(mut event, renderer, window_id) {
                 .Ignore => (),
                 .Close => return .Closed,
+                .MouseLeave => {
+                    redraw = redraw || rectangle_hovered
+                    rectangle_hovered = false
+                },
                 .Redraw => {
                     if !selecting && !update_editor_layout(window, renderer, editor.view, mut layout) { return .Failed }
                     redraw = true
@@ -118,6 +124,14 @@ priv fn run_window(frame: image.Image, mut editor: Editor, crosshair: u64, relea
                 },
                 .Pointer(pointer) => {
                     if !selecting {
+                        let point = match pointer {
+                            .Motion(point) => point,
+                            .Press(point) => point,
+                            .Release(point) => point,
+                        }
+                        let hovered = over_rectangle_button(point, layout)
+                        redraw = redraw || hovered != rectangle_hovered
+                        rectangle_hovered = hovered
                         if pointer is .Press(point) {
                             rectangle_pressed = over_rectangle_button(point, layout)
                             if rectangle_pressed { continue }
@@ -145,7 +159,8 @@ priv fn run_window(frame: image.Image, mut editor: Editor, crosshair: u64, relea
         if desired_cursor != 0 && desired_cursor != cursor && PreviewWindow.set_cursor(desired_cursor) {
             cursor = desired_cursor
         }
-        if redraw && !draw_preview(renderer, texture, editor, layout) { return .Failed }
+        if (redraw || was_annotation_armed != editor.annotation_armed) &&
+            !draw_preview(renderer, texture, editor, layout, rectangle_hovered) { return .Failed }
     }
     .Failed
 }

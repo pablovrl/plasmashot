@@ -51,6 +51,7 @@ priv const SDL_BLENDMODE_BLEND: u32 = 1
 priv const SDL_EVENT_QUIT: u32 = 0x100
 priv const SDL_EVENT_WINDOW_EXPOSED: u32 = 0x204
 priv const SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED: u32 = 0x207
+priv const SDL_EVENT_WINDOW_MOUSE_LEAVE: u32 = 0x20d
 priv const SDL_EVENT_WINDOW_CLOSE_REQUESTED: u32 = 0x210
 priv const SDL_EVENT_KEY_DOWN: u32 = 0x300
 priv const SDL_EVENT_MOUSE_MOTION: u32 = 0x400
@@ -69,7 +70,7 @@ priv struct SdlEvent {
 }
 
 @derive(Copy)
-priv enum PreviewEvent { Ignore, Close, Redraw, ArmAnnotation, CopyImage, Pointer(PointerEvent) }
+priv enum PreviewEvent { Ignore, Close, Redraw, MouseLeave, ArmAnnotation, CopyImage, Pointer(PointerEvent) }
 
 priv fn wait_event(mut event: SdlEvent) -> bool needs { PreviewWindow } {
     PreviewWindow.wait_event(mut event.words)
@@ -86,6 +87,7 @@ priv fn decode_event(mut event: SdlEvent, renderer: u64, window_id: u32) -> Prev
     // Window, keyboard and mouse events carry their window ID at byte 16.
     if (event.words[2] & 0xffffffff).to_u32() != window_id { return .Ignore }
     if kind == SDL_EVENT_WINDOW_CLOSE_REQUESTED { return .Close }
+    if kind == SDL_EVENT_WINDOW_MOUSE_LEAVE { return .MouseLeave }
     if kind == SDL_EVENT_WINDOW_EXPOSED || kind == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED { return .Redraw }
     if kind == SDL_EVENT_KEY_DOWN && ((event.words[4] >> 40) & 0xff) == 0 {
         let key = (event.words[3] >> 32).to_u32()
