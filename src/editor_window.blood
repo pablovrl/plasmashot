@@ -54,7 +54,7 @@ priv fn fit_editor_size(view: Rect, density: f32, available_width: i32, availabl
     let width = (view.width * scale + 0.5).floor().to_i32()
     let height = (view.height * scale + 0.5).floor().to_i32()
     [
-        std.num.min(max_width, std.num.max(640, width)),
+        std.num.min(max_width, std.num.max(800, width)),
         std.num.min(max_height, std.num.max(480, height + TOPBAR_HEIGHT)),
     ]
 }
@@ -91,6 +91,6 @@ test "editor opens at native pixel size or scales down to fit the monitor" {
 
 test "small crops open at the minimum editor size when the monitor has room" {
     let crop = Rect { x: 0.0, y: 0.0, width: 80.0, height: 60.0 }
-    assert fit_editor_size(crop, 1.0, 1920, 1080) == [640, 480]
+    assert fit_editor_size(crop, 1.0, 1920, 1080) == [800, 480]
     assert fit_editor_size(crop, 1.0, 300, 250) == [270, 225]
 }
