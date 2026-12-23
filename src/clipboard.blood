@@ -12,9 +12,16 @@ extern service Clipboard {
 @c_fn("screenshooter_clipboard_data")
 pub fn clipboard_data(data: u64, mime: u64, size: u64) -> u64 {
     provide { OverlayHost, std.Unsafe } {
-        if mime == 0 || OverlayHost.compare(mime, c"image/png") != 0 { return 0 }
+        if mime == 0 { return 0 }
         let header = std.ffi.Ptr.from_raw<u64>(data)
-        std.ffi.MutPtr.from_raw<u64>(size).write(header.read())
+        let length = std.ffi.MutPtr.from_raw<u64>(size)
+        if OverlayHost.compare(mime, c"image/png") == 0 {
+            length.write(header.read())
+        } else if OverlayHost.compare(mime, c"x-kde-force-image-copy") == 0 {
+            length.write(0)
+        } else {
+            return 0
+        }
         header.add(2).raw()
     }
 }
@@ -72,7 +79,7 @@ priv fn copy_editor_image(frame: image.Image, editor: Editor, released_event: u3
     header.write(png.len())
     header.add(1).write(released_event.to_u64())
     let _ = Clipboard.copy_bytes(header.add(2).raw(), png, png.len())
-    // SDL expects an array of raw char pointers, not Blood's CStr values.
-    let types: [u64; 1] = [c"image/png".as_ptr()]
-    Clipboard.set(Clipboard.data_callback().raw(), Clipboard.cleanup_callback().raw(), data, types, 1)
+    // Klipper uses this empty marker to record explicit screenshot copies.
+    let types: [u64; 2] = [c"image/png".as_ptr(), c"x-kde-force-image-copy".as_ptr()]
+    Clipboard.set(Clipboard.data_callback().raw(), Clipboard.cleanup_callback().raw(), data, types, types.len())
 }
