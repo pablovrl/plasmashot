@@ -1,0 +1,235 @@
+namespace screenshooter
+
+extern service OverlayHost {
+    fn compare(left: u64, right: std.ffi.CStr) -> i32 = "strcmp"
+    fn allocate(count: u64, size: u64) -> u64 = "SDL_calloc"
+    fn free(address: u64) = "SDL_free"
+    fn global_properties() -> u32 = "SDL_GetGlobalProperties"
+    fn display_properties(display: u32) -> u32 = "SDL_GetDisplayProperties"
+    fn window_properties(window: u64) -> u32 = "SDL_GetWindowProperties"
+    fn get_pointer(properties: u32, name: std.ffi.CStr, default: u64) -> u64 = "SDL_GetPointerProperty"
+    fn set_pointer(properties: u32, name: std.ffi.CStr, value: u64) -> bool = "SDL_SetPointerProperty"
+    fn new_properties() -> u32 = "SDL_CreateProperties"
+    fn delete_properties(properties: u32) = "SDL_DestroyProperties"
+    fn set_boolean(properties: u32, name: std.ffi.CStr, value: bool) -> bool = "SDL_SetBooleanProperty"
+    fn set_number(properties: u32, name: std.ffi.CStr, value: i64) -> bool = "SDL_SetNumberProperty"
+    fn create_window(properties: u32) -> u64 = "SDL_CreateWindowWithProperties"
+    fn resize(window: u64, width: i32, height: i32) -> bool = "SDL_SetWindowSize"
+    fn video_driver() -> u64 = "SDL_GetCurrentVideoDriver"
+    fn push_event(@ptr mut event: [u64]) -> bool = "SDL_PushEvent"
+    @c_symbol("screenshooter_registry_event")
+    fn registry_callback() -> std.ffi.CFn<fn(u64, u64, u32, u64, u64) -> i32>
+    @c_symbol("screenshooter_layer_event")
+    fn layer_callback() -> std.ffi.CFn<fn(u64, u64, u32, u64, u64) -> i32>
+    @c_symbol("wl_registry_interface")
+    fn registry_type() -> std.ffi.Ptr<u8>
+    @c_symbol("wl_surface_interface")
+    fn surface_type() -> std.ffi.Ptr<u8>
+    @c_symbol("wl_output_interface")
+    fn output_type() -> std.ffi.Ptr<u8>
+    fn marshal(proxy: u64, opcode: u32, interface: u64, version: u32, flags: u32, @ptr args: [u64]) -> u64 = "wl_proxy_marshal_array_flags"
+    fn add_dispatcher(proxy: u64, callback: u64, context: u64, data: u64) -> i32 = "wl_proxy_add_dispatcher"
+    fn destroy(proxy: u64) = "wl_proxy_destroy"
+    fn roundtrip(display: u64) -> i32 = "wl_display_roundtrip"
+}
+
+@repr(C)
+@derive(Copy)
+priv struct OverlayState {
+    shell: u64,
+    layer: u64,
+    window: u64,
+    protocol: u64,
+    global_name: u32,
+    configured: bool,
+    closed: bool,
+}
+
+@c_fn("screenshooter_registry_event")
+pub fn registry_event(context: u64, _target: u64, opcode: u32, _message: u64, arguments: u64) -> i32 {
+    provide { OverlayHost, std.Unsafe } {
+        if opcode == 0 {
+            let args = std.ffi.Ptr.from_raw<u64>(arguments)
+            if args.read_at(2) != 0 && OverlayHost.compare(args.read_at(1), c"zwlr_layer_shell_v1") == 0 {
+                let pointer = std.ffi.MutPtr.from_raw<OverlayState>(context)
+                let state = pointer.read()
+                state.global_name = args.read().to_u32()
+                pointer.write(move state)
+            }
+        }
+        0
+    }
+}
+
+@c_fn("screenshooter_layer_event")
+pub fn layer_event(context: u64, layer: u64, opcode: u32, _message: u64, arguments: u64) -> i32 {
+    provide { OverlayHost, PreviewWindow, std.Unsafe } {
+        let pointer = std.ffi.MutPtr.from_raw<OverlayState>(context)
+        let state = pointer.read()
+        let event = SdlEvent {}
+        event.words[2] = PreviewWindow.window_id(state.window).to_u64()
+        if opcode == 0 {
+            let args = std.ffi.Ptr.from_raw<u64>(arguments)
+            let serial: [u64; 1] = [args.read()]
+            let _ = OverlayHost.marshal(layer, 6, 0, 1, 0, serial)
+            let width = args.read_at(1).to_u32()
+            let height = args.read_at(2).to_u32()
+            if width > 0 && height > 0 && width <= 2147483647 && height <= 2147483647 {
+                state.configured = OverlayHost.resize(state.window, width.to_i32(), height.to_i32())
+            }
+        } else if opcode == 1 {
+            state.closed = true
+            event.words[0] = SDL_EVENT_WINDOW_CLOSE_REQUESTED.to_u64()
+        }
+        pointer.write(move state)
+        if event.words[0] != 0 { let _ = OverlayHost.push_event(mut event.words) }
+        0
+    }
+}
+
+// Wayland's wl_message, wl_interface and wl_argument layouts on Linux LP64.
+// The objects point into one allocation that outlives all protocol proxies.
+priv const LAYER_INTERFACE_WORD: u64 = 5
+
+priv fn layer_protocol(surface_type: u64, output_type: u64) -> u64 needs { OverlayHost, std.Unsafe } {
+    let memory = OverlayHost.allocate(48, 8)
+    if memory == 0 { return 0 }
+    let words = std.ffi.MutPtr.from_raw<u64>(memory)
+    let shell_request = words.add(10).raw()
+    let layer_requests = words.add(13).raw()
+    let layer_events = words.add(37).raw()
+    let shell_types = words.add(43).raw()
+    let layer_type = words.add(LAYER_INTERFACE_WORD).raw()
+    let entries: [u64; 48] = [
+        c"zwlr_layer_shell_v1".as_ptr(), (1 << 32) | 1, shell_request, 0, 0,
+        c"zwlr_layer_surface_v1".as_ptr(), (8 << 32) | 1, layer_requests, 2, layer_events,
+        c"get_layer_surface".as_ptr(), c"no?ous".as_ptr(), shell_types,
+        c"set_size".as_ptr(), c"uu".as_ptr(), 0,
+        c"set_anchor".as_ptr(), c"u".as_ptr(), 0,
+        c"set_exclusive_zone".as_ptr(), c"i".as_ptr(), 0,
+        c"set_margin".as_ptr(), c"iiii".as_ptr(), 0,
+        c"set_keyboard_interactivity".as_ptr(), c"u".as_ptr(), 0,
+        c"get_popup".as_ptr(), c"o".as_ptr(), 0,
+        c"ack_configure".as_ptr(), c"u".as_ptr(), 0,
+        c"destroy".as_ptr(), c"".as_ptr(), 0,
+        c"configure".as_ptr(), c"uuu".as_ptr(), 0,
+        c"closed".as_ptr(), c"".as_ptr(), 0,
+        layer_type, surface_type, output_type, 0, 0,
+    ]
+    for index in 0..48 { words.write_at(index, entries[index]) }
+    memory
+}
+
+priv fn open_layer_shell(context: u64, display: u64) -> bool needs { OverlayHost, std.Unsafe } {
+    let pointer = std.ffi.MutPtr.from_raw<OverlayState>(context)
+    let state = pointer.read()
+    let new_registry: [u64; 1] = [0]
+    let registry = OverlayHost.marshal(display, 1, OverlayHost.registry_type().raw(), 1, 0, new_registry)
+    if registry == 0 { return false }
+    defer OverlayHost.destroy(registry)
+    if OverlayHost.add_dispatcher(registry, OverlayHost.registry_callback().raw(), context, 0) != 0 ||
+       OverlayHost.roundtrip(display) < 0 {
+        return false
+    }
+    state = pointer.read()
+    if state.global_name == 0 { return false }
+    let bind_args: [u64; 4] = [state.global_name.to_u64(), c"zwlr_layer_shell_v1".as_ptr(), 1, 0]
+    state.shell = OverlayHost.marshal(registry, 0, state.protocol, 1, 0, bind_args)
+    let bound = state.shell != 0
+    pointer.write(move state)
+    bound
+}
+
+priv fn create_layer_window(width: i32, height: i32) -> u64 needs { OverlayHost } {
+    let props = OverlayHost.new_properties()
+    if props == 0 { return 0 }
+    defer OverlayHost.delete_properties(props)
+    if !OverlayHost.set_boolean(props, c"SDL.window.create.wayland.surface_role_custom", true) ||
+       !OverlayHost.set_boolean(props, c"SDL.window.create.wayland.create_egl_window", true) ||
+       !OverlayHost.set_boolean(props, c"SDL.window.create.high_pixel_density", true) ||
+       !OverlayHost.set_number(props, c"SDL.window.create.width", width.to_i64()) ||
+       !OverlayHost.set_number(props, c"SDL.window.create.height", height.to_i64()) {
+        return 0
+    }
+    OverlayHost.create_window(props)
+}
+
+priv fn configure_layer(context: u64, display: u64,
+                        monitor: u32, width: i32, height: i32) -> u64 needs { OverlayHost, std.Unsafe } {
+    let pointer = std.ffi.MutPtr.from_raw<OverlayState>(context)
+    let state = pointer.read()
+    let window = create_layer_window(width, height)
+    if window == 0 { return 0 }
+    state.window = window
+    let props = OverlayHost.window_properties(window)
+    let surface = OverlayHost.get_pointer(props, c"SDL.window.wayland.surface", 0)
+    let output = OverlayHost.get_pointer(OverlayHost.display_properties(monitor), c"SDL.display.wayland.wl_output", 0)
+    if surface != 0 {
+        // KWin excludes utility windows from its Scale and Fade effects.
+        let role: [u64; 5] = [0, surface, output, 3, c"utility".as_ptr()]
+        let layer_type = std.ffi.Ptr.from_raw<u64>(state.protocol).add(LAYER_INTERFACE_WORD).raw()
+        state.layer = OverlayHost.marshal(state.shell, 0, layer_type, 1, 0, role)
+    }
+    let layer = state.layer
+    pointer.write(move state)
+    if layer == 0 || OverlayHost.add_dispatcher(layer, OverlayHost.layer_callback().raw(), context, 0) != 0 {
+        return 0
+    }
+    let size: [u64; 2] = [0, 0]
+    let all_edges: [u64; 1] = [15]
+    let ignore_reserved_space: [u64; 1] = [0xffffffff]
+    let exclusive_keyboard: [u64; 1] = [1]
+    let no_args: [u64; 0] = []
+    let _ = OverlayHost.marshal(layer, 0, 0, 1, 0, size)
+    let _ = OverlayHost.marshal(layer, 1, 0, 1, 0, all_edges)
+    let _ = OverlayHost.marshal(layer, 2, 0, 1, 0, ignore_reserved_space)
+    let _ = OverlayHost.marshal(layer, 4, 0, 1, 0, exclusive_keyboard)
+    // Commit without a buffer to request the first configure.
+    let _ = OverlayHost.marshal(surface, 6, 0, 1, 0, no_args)
+    if OverlayHost.roundtrip(display) < 0 { return 0 }
+    state = pointer.read()
+    if !state.configured || state.closed ||
+       !OverlayHost.set_pointer(props, c"screenshooter.wayland.overlay", context) { return 0 }
+    window
+}
+
+priv fn destroy_overlay(context: u64) needs { OverlayHost, PreviewWindow, std.Unsafe } {
+    let state = std.ffi.Ptr.from_raw<OverlayState>(context).read()
+    if state.layer != 0 {
+        let no_args: [u64; 0] = []
+        let _ = OverlayHost.marshal(state.layer, 7, 0, 1, 1, no_args)
+    }
+    if state.shell != 0 { OverlayHost.destroy(state.shell) }
+    if state.window != 0 { PreviewWindow.destroy(state.window) }
+    OverlayHost.free(state.protocol)
+    OverlayHost.free(context)
+}
+
+priv fn create_overlay(monitor: u32, width: i32, height: i32) -> u64 needs { OverlayHost, PreviewWindow, std.Unsafe } {
+    let driver = OverlayHost.video_driver()
+    if driver == 0 || OverlayHost.compare(driver, c"wayland") != 0 { return 0 }
+    let display = OverlayHost.get_pointer(OverlayHost.global_properties(), c"SDL.video.wayland.wl_display", 0)
+    if display == 0 { return 0 }
+    let protocol = layer_protocol(OverlayHost.surface_type().raw(), OverlayHost.output_type().raw())
+    // Four pointers, one u32, two bools and trailing C ABI padding.
+    let context = OverlayHost.allocate(5, 8)
+    if protocol == 0 || context == 0 {
+        OverlayHost.free(protocol)
+        OverlayHost.free(context)
+        return 0
+    }
+    std.ffi.MutPtr.from_raw<OverlayState>(context).write(OverlayState {
+        protocol, shell: 0, layer: 0, window: 0, global_name: 0, configured: false, closed: false,
+    })
+    if open_layer_shell(context, display) {
+        let window = configure_layer(context, display, monitor, width, height)
+        if window != 0 { return window }
+    }
+    destroy_overlay(context)
+    0
+}
+
+priv fn destroy_preview(window: u64) needs { OverlayHost, PreviewWindow, std.Unsafe } {
+    let context = OverlayHost.get_pointer(OverlayHost.window_properties(window), c"screenshooter.wayland.overlay", 0)
+    if context != 0 { destroy_overlay(context) } else { PreviewWindow.destroy(window) }
+}

@@ -3,7 +3,10 @@ namespace screenshooter
 extern service PreviewWindow {
     fn init(flags: u32) -> bool = "SDL_Init"
     fn quit() = "SDL_Quit"
+    fn primary_display() -> u32 = "SDL_GetPrimaryDisplay"
+    fn display_bounds(display: u32, @ptr mut rect: [i32]) -> bool = "SDL_GetDisplayBounds"
     fn create(title: std.ffi.CStr, width: i32, height: i32, flags: u64) -> u64 = "SDL_CreateWindow"
+    fn sync(window: u64) -> bool = "SDL_SyncWindow"
     fn destroy(window: u64) = "SDL_DestroyWindow"
     fn window_id(window: u64) -> u32 = "SDL_GetWindowID"
     fn create_system_cursor(kind: i32) -> u64 = "SDL_CreateSystemCursor"

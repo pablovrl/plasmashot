@@ -8,8 +8,36 @@ Package {
         symbols: [
             "SDL_Init",
             "SDL_Quit",
+            "SDL_GetPrimaryDisplay",
+            "SDL_GetDisplayBounds",
             "SDL_CreateWindow",
+            "SDL_SyncWindow",
             "SDL_DestroyWindow",
+            "strcmp",
+            "wl_proxy_marshal_array_flags",
+            "wl_proxy_add_dispatcher",
+            "wl_proxy_destroy",
+            "wl_display_roundtrip",
+            "wl_registry_interface",
+            "wl_surface_interface",
+            "wl_output_interface",
+            "screenshooter_registry_event",
+            "screenshooter_layer_event",
+            "SDL_calloc",
+            "SDL_free",
+            "SDL_GetGlobalProperties",
+            "SDL_GetDisplayProperties",
+            "SDL_GetWindowProperties",
+            "SDL_GetPointerProperty",
+            "SDL_SetPointerProperty",
+            "SDL_CreateProperties",
+            "SDL_DestroyProperties",
+            "SDL_SetBooleanProperty",
+            "SDL_SetNumberProperty",
+            "SDL_CreateWindowWithProperties",
+            "SDL_SetWindowSize",
+            "SDL_GetCurrentVideoDriver",
+            "SDL_PushEvent",
             "SDL_GetWindowID",
             "SDL_CreateSystemCursor",
             "SDL_GetDefaultCursor",
@@ -55,7 +83,8 @@ Package {
             "sd_bus_message_exit_container",
         ]
         linux: Link {
-            libs: ["systemd", "SDL3"]
+            libs: ["systemd", "SDL3", "wayland-client"]
+            lib_dirs: ["native"]
         }
     }
 }

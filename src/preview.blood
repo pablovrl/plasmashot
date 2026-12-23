@@ -92,7 +92,7 @@ priv fn draw_preview(renderer: u64, texture: u64, editor: Editor) -> bool needs 
 @derive(Copy)
 priv enum WindowResult { Closed, CropReady, Failed }
 
-priv fn run_preview(frame: image.Image) -> bool needs { PreviewWindow } {
+priv fn run_preview(frame: image.Image) -> bool needs { PreviewWindow, OverlayHost, std.Unsafe } {
     if !PreviewWindow.init(SDL_INIT_VIDEO) { return false }
     defer PreviewWindow.quit()
 
@@ -101,17 +101,37 @@ priv fn run_preview(frame: image.Image) -> bool needs { PreviewWindow } {
         if crosshair != 0 { PreviewWindow.destroy_cursor(crosshair) }
     }
     let editor = Editor { view: Rect { x: 0.0, y: 0.0, width: frame.w.to_f32(), height: frame.h.to_f32() } }
-    match run_window(frame, mut editor, SDL_WINDOW_FULLSCREEN | SDL_WINDOW_RESIZABLE, crosshair) {
+    match run_window(frame, mut editor, crosshair) {
         .Closed => true,
         .Failed => false,
-        .CropReady => run_window(frame, mut editor, SDL_WINDOW_RESIZABLE, crosshair) is .Closed,
+        .CropReady => run_window(frame, mut editor, crosshair) is .Closed,
     }
 }
 
-priv fn run_window(frame: image.Image, mut editor: Editor, flags: u64, crosshair: u64) -> WindowResult needs { PreviewWindow } {
-    let window = PreviewWindow.create(c"Screenshooter", 800, 500, flags)
+priv fn run_window(frame: image.Image, mut editor: Editor, crosshair: u64) -> WindowResult needs { PreviewWindow, OverlayHost, std.Unsafe } {
+    let selecting = editor.mode == .Selection
+    let overlay_active = false
+    let window = if selecting {
+        let display = PreviewWindow.primary_display()
+        let bounds: [i32; 4] = [0, 0, 0, 0]
+        if !PreviewWindow.display_bounds(display, mut bounds) {
+            return .Failed
+        }
+        let overlay = create_overlay(display, bounds[2], bounds[3])
+        if overlay != 0 {
+            overlay_active = true
+            overlay
+        } else {
+            PreviewWindow.create(c"Screenshooter", bounds[2], bounds[3],
+                SDL_WINDOW_FULLSCREEN | SDL_WINDOW_RESIZABLE)
+        }
+    } else {
+        PreviewWindow.create(c"Screenshooter", 800, 500, SDL_WINDOW_RESIZABLE)
+    }
     if window == 0 { return .Failed }
-    defer PreviewWindow.destroy(window)
+    defer destroy_preview(window)
+    // Wait for the compositor's fullscreen configuration before the first frame.
+    if selecting && !overlay_active && !PreviewWindow.sync(window) { return .Failed }
     let window_id = PreviewWindow.window_id(window)
     let normal_cursor = PreviewWindow.default_cursor()
     let cursor = if editor.mode == .Selection && crosshair != 0 { crosshair } else { normal_cursor }
@@ -172,7 +192,7 @@ priv fn run_window(frame: image.Image, mut editor: Editor, flags: u64, crosshair
     .Failed
 }
 
-priv fn open_preview(path: str) -> u8 needs { PreviewWindow, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+priv fn open_preview(path: str) -> u8 needs { PreviewWindow, OverlayHost, std.Unsafe, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     let png = std.sys.Fs.read(path)?
     let frame = try { image.png_decode(png, image.Caps.default(), .Libpng)? } catch {
         error => {
