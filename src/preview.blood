@@ -56,34 +56,114 @@ priv fn draw_selection_size(renderer: u64, draft: DragDraft, view: Rect, pixels_
     drawn && restored
 }
 
-priv fn draw_preview(renderer: u64, texture: u64, editor: Editor) -> bool needs { PreviewWindow } {
+priv const TOPBAR_HEIGHT: i32 = 44
+
+@derive(Copy)
+priv struct EditorLayout {
+    image: Rect = Rect { x: 0.0, y: 0.0, width: 0.0, height: 0.0 },
+    scale: f32 = 0.0,
+    width: f32 = 0.0,
+    topbar: f32 = 0.0,
+    density: f32 = 1.0,
+}
+
+priv fn update_editor_layout(window: u64, renderer: u64, view: Rect, mut layout: EditorLayout) -> bool needs { PreviewWindow } {
+    let width: [i32; 1] = [0]
+    let height: [i32; 1] = [0]
+    if !PreviewWindow.output_size(renderer, mut width, mut height) { return false }
+    let density = PreviewWindow.pixel_density(window)
+    layout.density = if density > 0.0 { density } else { 1.0 }
+    layout.width = width[0].to_f32()
+    let height_px = height[0].to_f32()
+    layout.topbar = std.num.clamp((TOPBAR_HEIGHT.to_f32() * layout.density + 0.5).floor(),
+        0.0, std.num.max(0.0, height_px - 1.0))
+    let canvas_height = height_px - layout.topbar
+    layout.scale = std.num.min(layout.width / view.width, canvas_height / view.height)
+    let image_width = view.width * layout.scale
+    let image_height = view.height * layout.scale
+    layout.image = Rect {
+        x: (layout.width - image_width) / 2.0,
+        y: layout.topbar + (canvas_height - image_height) / 2.0,
+        width: image_width,
+        height: image_height,
+    }
+    true
+}
+
+priv fn draw_topbar(renderer: u64, layout: EditorLayout) -> bool needs { PreviewWindow } {
+    if layout.width <= 0.0 || layout.topbar <= 0.0 { return true }
+    let background: [f32; 4] = [0.0, 0.0, layout.width, layout.topbar]
+    let buttons: [f32; 12] = [8.0, 8.0, 88.0, 28.0, 104.0, 8.0, 72.0, 28.0, 184.0, 8.0, 80.0, 28.0]
+    let scale = std.num.min(layout.density, std.num.min(layout.width / 272.0, layout.topbar / TOPBAR_HEIGHT.to_f32()))
+    if !PreviewWindow.set_color(renderer, 34, 36, 40, 255) ||
+        !PreviewWindow.fill_rects(renderer, background, 1) ||
+        !PreviewWindow.set_scale(renderer, scale, scale) {
+        return false
+    }
+    let drawn = PreviewWindow.set_color(renderer, 61, 65, 72, 255) &&
+        PreviewWindow.fill_rects(renderer, buttons, 3) &&
+        PreviewWindow.set_color(renderer, 230, 232, 235, 255) &&
+        PreviewWindow.draw_text(renderer, 12.0, 18.0, "Rectangulo\0") &&
+        PreviewWindow.draw_text(renderer, 116.0, 18.0, "Copiar\0") &&
+        PreviewWindow.draw_text(renderer, 196.0, 18.0, "Guardar\0")
+    let restored = PreviewWindow.set_scale(renderer, 1.0, 1.0)
+    drawn && restored
+}
+
+priv fn editor_to_screen(rect: Rect, view: Rect, layout: EditorLayout) -> Rect {
+    Rect {
+        x: layout.image.x + (rect.x - view.x) * layout.scale,
+        y: layout.image.y + (rect.y - view.y) * layout.scale,
+        width: rect.width * layout.scale,
+        height: rect.height * layout.scale,
+    }
+}
+
+priv fn editor_point(point: Point, layout: EditorLayout) -> Point {
+    Point { x: (point.x - layout.image.x) / layout.scale, y: (point.y - layout.image.y) / layout.scale }
+}
+
+priv fn editor_pointer(pointer: PointerEvent, layout: EditorLayout) -> PointerEvent {
+    match pointer {
+        .Press(point) => .Press(editor_point(point, layout)),
+        .Motion(point) => .Motion(editor_point(point, layout)),
+        .Release(point) => .Release(editor_point(point, layout)),
+    }
+}
+
+priv fn draw_preview(renderer: u64, texture: u64, editor: Editor, layout: EditorLayout) -> bool needs { PreviewWindow } {
     let view = editor.view
     let source: [f32; 4] = [view.x, view.y, view.width, view.height]
     if !PreviewWindow.set_color(renderer, 24, 24, 24, 255) ||
-        !PreviewWindow.clear(renderer) ||
-        !PreviewWindow.render_texture(renderer, texture, source, 0) ||
-        !PreviewWindow.set_color(renderer, 255, 32, 32, 255) {
+        !PreviewWindow.clear(renderer) {
         return false
     }
-    // Keep each annotation edge three output pixels thick at any zoom.
+    if editor.mode == .Editing {
+        if layout.scale > 0.0 {
+            let image: [f32; 4] = [layout.image.x, layout.image.y, layout.image.width, layout.image.height]
+            if !PreviewWindow.render_texture(renderer, texture, source, .Some(image)) ||
+                !PreviewWindow.set_color(renderer, 255, 32, 32, 255) { return false }
+            for rect in editor.annotations {
+                if !draw_outline(renderer, editor_to_screen(rect, view, layout), 3.0) { return false }
+            }
+            if editor.draft is .Some(draft) && has_area(draft.bounds) &&
+                !draw_outline(renderer, editor_to_screen(draft.bounds, view, layout), 3.0) { return false }
+        }
+        return draw_topbar(renderer, layout) && PreviewWindow.present(renderer)
+    }
+    if !PreviewWindow.render_texture(renderer, texture, source, .None) { return false }
     let viewport: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
     if !PreviewWindow.presentation_rect(renderer, mut viewport) { return false }
     if viewport[2] <= 0.0 { return PreviewWindow.present(renderer) }
-    let stroke = 3.0 * view.width / viewport[2]
-    for rect in editor.annotations {
-        if !draw_outline(renderer, relative_to(rect, view), stroke) { return false }
-    }
     if editor.draft is .Some(draft) && has_area(draft.bounds) {
         let local = relative_to(draft.bounds, view)
-        if editor.mode == .Editing {
-            if !draw_outline(renderer, local, stroke) { return false }
-        } else if !shade_selection(renderer, view, .Some(local)) ||
+        if !shade_selection(renderer, view, .Some(local)) ||
             !PreviewWindow.set_color(renderer, 255, 255, 255, 255) ||
-            !draw_outline(renderer, local, stroke / 3.0) ||
+            !draw_outline(renderer, local, view.width / viewport[2]) ||
             !draw_selection_size(renderer, draft, view, viewport[2] / view.width) {
             return false
         }
-    } else if editor.mode == .Selection && !shade_selection(renderer, view, .None) {
+    } else if !shade_selection(renderer, view, .None) {
         return false
     }
     PreviewWindow.present(renderer)
@@ -95,22 +175,23 @@ priv enum WindowResult { Closed, CropReady, Failed }
 priv fn fit_editor_size(view: Rect, density: f32, available_width: i32, available_height: i32) -> [i32; 2] {
     let max_width = std.num.max(1, (available_width.to_f32() * 0.9).floor().to_i32())
     let max_height = std.num.max(1, (available_height.to_f32() * 0.9).floor().to_i32())
-    let scale = std.num.min(1.0 / density, std.num.min(max_width.to_f32() / view.width, max_height.to_f32() / view.height))
+    let canvas_height = std.num.max(1, max_height - TOPBAR_HEIGHT)
+    let scale = std.num.min(1.0 / density, std.num.min(max_width.to_f32() / view.width, canvas_height.to_f32() / view.height))
     let width = (view.width * scale + 0.5).floor().to_i32()
     let height = (view.height * scale + 0.5).floor().to_i32()
     [
         std.num.min(max_width, std.num.max(640, width)),
-        std.num.min(max_height, std.num.max(480, height)),
+        std.num.min(max_height, std.num.max(480, height + TOPBAR_HEIGHT)),
     ]
 }
 
 test "editor opens at native pixel size or scales down to fit the monitor" {
     let crop = Rect { x: 120.0, y: 80.0, width: 1600.0, height: 1000.0 }
-    assert fit_editor_size(crop, 1.0, 1920, 1200) == [1600, 1000]
-    assert fit_editor_size(crop, 2.0, 1920, 1200) == [800, 500]
+    assert fit_editor_size(crop, 1.0, 1920, 1200) == [1600, 1044]
+    assert fit_editor_size(crop, 2.0, 1920, 1200) == [800, 544]
 
     let large_crop = Rect { x: 0.0, y: 0.0, width: 3000.0, height: 2000.0 }
-    assert fit_editor_size(large_crop, 1.0, 1920, 1080) == [1458, 972]
+    assert fit_editor_size(large_crop, 1.0, 1920, 1080) == [1392, 972]
 }
 
 test "small crops open at the minimum editor size when the monitor has room" {
@@ -198,12 +279,12 @@ priv fn run_window(frame: image.Image, mut editor: Editor, crosshair: u64) -> Wi
     defer PreviewWindow.destroy_texture(texture)
     let view_width = editor.view.width.to_i32()
     let view_height = editor.view.height.to_i32()
-    let clip: [i32; 4] = [0, 0, view_width, view_height]
+    let layout = EditorLayout {}
     if !PreviewWindow.update_texture(texture, 0, frame.pixels, width * 4) ||
-        !PreviewWindow.set_presentation(renderer, view_width, view_height, SDL_LOGICAL_PRESENTATION_LETTERBOX) ||
-        (editor.mode == .Editing && !PreviewWindow.set_clip(renderer, clip)) ||
+        (selecting && !PreviewWindow.set_presentation(renderer, view_width, view_height, SDL_LOGICAL_PRESENTATION_LETTERBOX)) ||
+        (!selecting && !update_editor_layout(window, renderer, editor.view, mut layout)) ||
         !PreviewWindow.set_blend_mode(renderer, SDL_BLENDMODE_BLEND) ||
-        !draw_preview(renderer, texture, editor) {
+        !draw_preview(renderer, texture, editor, layout) {
         return .Failed
     }
 
@@ -216,10 +297,15 @@ priv fn run_window(frame: image.Image, mut editor: Editor, crosshair: u64) -> Wi
             match decode_event(mut event, renderer, window_id) {
                 .Ignore => (),
                 .Close => return .Closed,
-                .Redraw => { redraw = true },
+                .Redraw => {
+                    if !selecting && !update_editor_layout(window, renderer, editor.view, mut layout) { return .Failed }
+                    redraw = true
+                },
                 .ArmAnnotation => arm_annotation(mut editor),
                 .Pointer(pointer) => {
-                    match handle_pointer(mut editor, pointer) {
+                    if !selecting && layout.scale <= 0.0 { continue }
+                    let image_pointer = if selecting { pointer } else { editor_pointer(pointer, layout) }
+                    match handle_pointer(mut editor, image_pointer) {
                         .Unchanged => (),
                         .Redraw => { redraw = true },
                         .Crop(_) => return .CropReady,
@@ -235,7 +321,7 @@ priv fn run_window(frame: image.Image, mut editor: Editor, crosshair: u64) -> Wi
         if desired_cursor != 0 && desired_cursor != cursor && PreviewWindow.set_cursor(desired_cursor) {
             cursor = desired_cursor
         }
-        if redraw && !draw_preview(renderer, texture, editor) { return .Failed }
+        if redraw && !draw_preview(renderer, texture, editor, layout) { return .Failed }
     }
     .Failed
 }
