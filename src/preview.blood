@@ -12,7 +12,12 @@ priv fn draw_outline(renderer: u64, rect: Rect, stroke: f32) -> bool needs { Pre
     PreviewWindow.fill_rects(renderer, edges, 4)
 }
 
-priv fn draw_selection(renderer: u64, selection: Rect, view: Rect, stroke: f32) -> bool needs { PreviewWindow } {
+priv fn shade_selection(renderer: u64, view: Rect, revealed: Option<Rect>) -> bool needs { PreviewWindow } {
+    if !PreviewWindow.set_color(renderer, 0, 0, 0, 128) { return false }
+    let .Some(selection) = revealed else {
+        let shade: [f32; 4] = [0.0, 0.0, view.width, view.height]
+        return PreviewWindow.fill_rects(renderer, shade, 1)
+    }
     let right = selection.x + selection.width
     let bottom = selection.y + selection.height
     let shade: [f32; 16] = [
@@ -21,10 +26,7 @@ priv fn draw_selection(renderer: u64, selection: Rect, view: Rect, stroke: f32) 
         0.0, selection.y, selection.x, selection.height,
         right, selection.y, view.width - right, selection.height,
     ]
-    PreviewWindow.set_color(renderer, 0, 0, 0, 128) &&
-        PreviewWindow.fill_rects(renderer, shade, 4) &&
-        PreviewWindow.set_color(renderer, 255, 255, 255, 255) &&
-        draw_outline(renderer, selection, stroke)
+    PreviewWindow.fill_rects(renderer, shade, 4)
 }
 
 priv fn draw_selection_size(renderer: u64, draft: DragDraft, view: Rect, pixels_per_unit: f32) -> bool needs { PreviewWindow } {
@@ -75,10 +77,14 @@ priv fn draw_preview(renderer: u64, texture: u64, editor: Editor) -> bool needs 
         let local = relative_to(draft.bounds, view)
         if editor.mode == .Editing {
             if !draw_outline(renderer, local, stroke) { return false }
-        } else if !draw_selection(renderer, local, view, stroke / 3.0) ||
+        } else if !shade_selection(renderer, view, .Some(local)) ||
+            !PreviewWindow.set_color(renderer, 255, 255, 255, 255) ||
+            !draw_outline(renderer, local, stroke / 3.0) ||
             !draw_selection_size(renderer, draft, view, viewport[2] / view.width) {
             return false
         }
+    } else if editor.mode == .Selection && !shade_selection(renderer, view, .None) {
+        return false
     }
     PreviewWindow.present(renderer)
 }
