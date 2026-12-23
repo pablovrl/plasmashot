@@ -19,11 +19,13 @@ extern service PreviewWindow {
 }
 
 priv const SDL_INIT_VIDEO: u32 = 0x20
+priv const SDL_WINDOW_RESIZABLE: u64 = 0x20
 priv const SDL_PIXELFORMAT_RGBA32: u32 = 0x16762004
 priv const SDL_TEXTUREACCESS_STATIC: i32 = 0
 priv const SDL_LOGICAL_PRESENTATION_LETTERBOX: i32 = 2
 priv const SDL_EVENT_QUIT: u32 = 0x100
 priv const SDL_EVENT_WINDOW_EXPOSED: u32 = 0x204
+priv const SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED: u32 = 0x207
 priv const SDL_EVENT_WINDOW_CLOSE_REQUESTED: u32 = 0x210
 priv const SDL_EVENT_KEY_DOWN: u32 = 0x300
 priv const SDL_KEY_ESCAPE: u32 = 27
@@ -38,7 +40,7 @@ priv fn run_preview(frame: image.Image) -> bool needs { PreviewWindow } {
     if !PreviewWindow.init(SDL_INIT_VIDEO) { return false }
     defer PreviewWindow.quit()
 
-    let window = PreviewWindow.create(c"Screenshooter", 800, 500, 0)
+    let window = PreviewWindow.create(c"Screenshooter", 800, 500, SDL_WINDOW_RESIZABLE)
     if window == 0 { return false }
     defer PreviewWindow.destroy(window)
 
@@ -69,7 +71,8 @@ priv fn run_preview(frame: image.Image) -> bool needs { PreviewWindow } {
         if kind == SDL_EVENT_KEY_DOWN && (event[3] >> 32).to_u32() == SDL_KEY_ESCAPE {
             return true
         }
-        if kind == SDL_EVENT_WINDOW_EXPOSED && !draw_preview(renderer, texture) {
+        if (kind == SDL_EVENT_WINDOW_EXPOSED || kind == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) &&
+            !draw_preview(renderer, texture) {
             return false
         }
     }
