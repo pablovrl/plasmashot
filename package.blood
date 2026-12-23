@@ -1,0 +1,31 @@
+Package {
+    name: "screenshooter"
+    version: "0.1.0"
+    entry: "screenshooter.main"
+    ffi: Ffi {
+        symbols: [
+            "sd_bus_open_user",
+            "sd_bus_unref",
+            "sd_bus_get_property_trivial",
+            "sd_bus_get_unique_name",
+            "sd_bus_add_match",
+            "sd_bus_message_new_method_call",
+            "sd_bus_message_append_basic",
+            "sd_bus_message_open_container",
+            "sd_bus_message_close_container",
+            "sd_bus_call",
+            "sd_bus_process",
+            "sd_bus_wait",
+            "sd_bus_message_unref",
+            "sd_bus_message_is_signal",
+            "sd_bus_message_get_path",
+            "sd_bus_message_read_basic",
+            "sd_bus_message_enter_container",
+            "sd_bus_message_skip",
+            "sd_bus_message_exit_container",
+        ]
+        linux: Link {
+            libs: ["systemd"]
+        }
+    }
+}

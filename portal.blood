@@ -1,0 +1,233 @@
+namespace screenshooter
+
+// Opaque sd-bus handles and pointer slots use the 64-bit Linux ABI.
+extern service ScreenshotPortal {
+    fn open(@ptr mut bus: [u64]) -> i32 = "sd_bus_open_user"
+    fn close(bus: u64) -> u64 = "sd_bus_unref"
+    fn property(bus: u64, destination: std.ffi.CStr, path: std.ffi.CStr, iface: std.ffi.CStr, member: std.ffi.CStr, error: u64, kind: u8, @ptr mut value: [u32]) -> i32 = "sd_bus_get_property_trivial"
+    fn unique_name(bus: u64, @ptr mut name: [u64]) -> i32 = "sd_bus_get_unique_name"
+    fn subscribe(bus: u64, slot: u64, rule: std.ffi.CStr, callback: u64, userdata: u64) -> i32 = "sd_bus_add_match"
+    fn new_call(bus: u64, @ptr mut message: [u64], destination: std.ffi.CStr, path: std.ffi.CStr, iface: std.ffi.CStr, member: std.ffi.CStr) -> i32 = "sd_bus_message_new_method_call"
+    fn append(message: u64, kind: u8, @ptr value: [u8]) -> i32 = "sd_bus_message_append_basic"
+    fn open_container(message: u64, kind: u8, contents: std.ffi.CStr) -> i32 = "sd_bus_message_open_container"
+    fn close_container(message: u64) -> i32 = "sd_bus_message_close_container"
+    fn call(bus: u64, message: u64, timeout: u64, error: u64, @ptr mut reply: [u64]) -> i32 = "sd_bus_call"
+    fn process(bus: u64, @ptr mut message: [u64]) -> i32 = "sd_bus_process"
+    fn wait(bus: u64, timeout: u64) -> i32 = "sd_bus_wait"
+    fn release(message: u64) -> u64 = "sd_bus_message_unref"
+    fn is_signal(message: u64, iface: std.ffi.CStr, member: std.ffi.CStr) -> i32 = "sd_bus_message_is_signal"
+    fn path(message: u64) -> u64 = "sd_bus_message_get_path"
+    fn read(message: u64, kind: u8, @ptr mut value: [u64]) -> i32 = "sd_bus_message_read_basic"
+    fn enter(message: u64, kind: u8, contents: std.ffi.CStr) -> i32 = "sd_bus_message_enter_container"
+    fn skip(message: u64, types: std.ffi.CStr) -> i32 = "sd_bus_message_skip"
+    fn exit_container(message: u64) -> i32 = "sd_bus_message_exit_container"
+}
+
+@derive(Copy)
+priv struct PortalError { code: i32 }
+
+priv fn require_ok(result: i32) fails { PortalError } {
+    if result < 0 { fail PortalError { code: result } }
+}
+
+priv fn require_value(result: i32) fails { PortalError } {
+    require_ok(result)?
+    if result == 0 { fail PortalError { code: -71 } }
+}
+
+priv fn connect() -> u64 needs { ScreenshotPortal } fails { PortalError } {
+    let bus: [u64; 1] = [0]
+    require_ok(ScreenshotPortal.open(mut bus))?
+    bus[0]
+}
+
+priv fn version() -> u32 needs { ScreenshotPortal } fails { PortalError } {
+    let bus = connect()?
+    defer { let _ = ScreenshotPortal.close(bus) }
+    let value: [u32; 1] = [0]
+    require_ok(ScreenshotPortal.property(bus, c"org.freedesktop.portal.Desktop",
+        c"/org/freedesktop/portal/desktop", c"org.freedesktop.portal.Screenshot",
+        c"version", 0, 'u', mut value))?
+    value[0]
+}
+
+priv fn portal_probe() -> u8 needs { ScreenshotPortal, std.sys.Stdio } fails { std.sys.IoError } {
+    try {
+        let value = version()?
+        std.sys.Stdio.write_out("Screenshot.version: $value\n")?
+        0
+    } catch {
+        PortalError { code } => {
+            std.sys.Stdio.eprintln("No se pudo consultar el portal (sd-bus: $code).")
+            1
+        },
+        _ => ?
+    }
+}
+
+priv fn read_string(address: u64) -> str needs { std.Unsafe } fails { std.Malformed } {
+    let pointer = std.ffi.Ptr.from_raw<u8>(address)
+    let bytes = std.bytes.Bytes.new()
+    let index: u64 = 0
+    while true {
+        let byte = pointer.read_at(index)
+        if byte == 0 { break }
+        bytes.push_byte(byte)
+        index += 1
+    }
+    bytes.to_str()?
+}
+
+priv fn read_value(message: u64, kind: u8) -> u64 needs { ScreenshotPortal } fails { PortalError } {
+    // The 32-bit response code occupies the low half of this zeroed slot on Linux LE.
+    let value: [u64; 1] = [0]
+    require_value(ScreenshotPortal.read(message, kind, mut value))?
+    value[0]
+}
+
+priv fn portal_reply(message: u64) -> Option<str> needs { ScreenshotPortal, std.Unsafe } fails { PortalError, std.Malformed } {
+    let status = read_value(message, 'u')?
+    if status == 1 { return .None }
+    if status != 0 { fail PortalError { code: -5 } }
+
+    require_value(ScreenshotPortal.enter(message, 'a', c"{sv}"))?
+    loop {
+        let item = ScreenshotPortal.enter(message, 'e', c"sv")
+        require_ok(item)?
+        if item == 0 { fail PortalError { code: -71 } }
+        let key = read_string(read_value(message, 's')?)?
+        if key == "uri" {
+            require_value(ScreenshotPortal.enter(message, 'v', c"s"))?
+            return .Some(read_string(read_value(message, 's')?)?)
+        }
+        require_ok(ScreenshotPortal.skip(message, c"v"))?
+        require_ok(ScreenshotPortal.exit_container(message))?
+    }
+}
+
+priv fn send_request(bus: u64, expected_path: str) needs { ScreenshotPortal, std.Unsafe } fails { PortalError, std.Malformed } {
+    let request: [u64; 1] = [0]
+    require_ok(ScreenshotPortal.new_call(bus, mut request, c"org.freedesktop.portal.Desktop",
+        c"/org/freedesktop/portal/desktop", c"org.freedesktop.portal.Screenshot", c"Screenshot"))?
+    let message = request[0]
+    defer { let _ = ScreenshotPortal.release(message) }
+
+    require_ok(ScreenshotPortal.append(message, 's', "\0"))?
+    require_ok(ScreenshotPortal.open_container(message, 'a', c"{sv}"))?
+    require_ok(ScreenshotPortal.open_container(message, 'e', c"sv"))?
+    require_ok(ScreenshotPortal.append(message, 's', "handle_token\0"))?
+    require_ok(ScreenshotPortal.open_container(message, 'v', c"s"))?
+    require_ok(ScreenshotPortal.append(message, 's', "screenshooter_capture\0"))?
+    require_ok(ScreenshotPortal.close_container(message))?
+    require_ok(ScreenshotPortal.close_container(message))?
+    require_ok(ScreenshotPortal.close_container(message))?
+
+    let reply: [u64; 1] = [0]
+    require_ok(ScreenshotPortal.call(bus, message, 0, 0, mut reply))?
+    defer { let _ = ScreenshotPortal.release(reply[0]) }
+    let actual_path = read_string(read_value(reply[0], 'o')?)?
+    if actual_path != expected_path { fail PortalError { code: -71 } }
+}
+
+priv fn request_capture() -> Option<str> needs { ScreenshotPortal, std.Unsafe, std.mem.Arena } fails { PortalError, std.Malformed } {
+    let bus = connect()?
+    defer { let _ = ScreenshotPortal.close(bus) }
+
+    let name: [u64; 1] = [0]
+    require_ok(ScreenshotPortal.unique_name(bus, mut name))?
+    let sender = read_string(name[0])?
+    let component = sender[1..sender.len()].clone().replace(".", "_")
+    let path = "/org/freedesktop/portal/desktop/request/$component/screenshooter_capture"
+    let rule = "type='signal',sender='org.freedesktop.portal.Desktop',interface='org.freedesktop.portal.Request',member='Response',path='$path'"
+    // A callback-free match leaves the signal available to sd_bus_process.
+    require_ok(ScreenshotPortal.subscribe(bus, 0, std.ffi.CStr.from_str(rule)?, 0, 0))?
+    send_request(bus, path)?
+
+    loop {
+        let response: [u64; 1] = [0]
+        let processed = ScreenshotPortal.process(bus, mut response)
+        require_ok(processed)?
+        if response[0] != 0 {
+            let message = response[0]
+            defer { let _ = ScreenshotPortal.release(message) }
+            if ScreenshotPortal.is_signal(message, c"org.freedesktop.portal.Request", c"Response") > 0 &&
+                read_string(ScreenshotPortal.path(message))? == path {
+                return portal_reply(message)?
+            }
+        }
+        if processed == 0 {
+            require_ok(ScreenshotPortal.wait(bus, std.u64.MAX))?
+        }
+    }
+}
+
+priv fn hex_digit(byte: u8) -> u8 fails { std.Malformed } {
+    if byte >= '0' && byte <= '9' { return byte - '0' }
+    if byte >= 'a' && byte <= 'f' { return byte - 'a' + 10 }
+    if byte >= 'A' && byte <= 'F' { return byte - 'A' + 10 }
+    fail std.Malformed { at: 0 }
+}
+
+priv fn file_path(uri: str) -> str fails { std.Malformed } {
+    if !uri.starts_with("file:///") { fail std.Malformed { at: 0 } }
+    let bytes = std.bytes.Bytes.new()
+    let index: u64 = 7
+    while index < uri.len() {
+        let byte = uri.byte(index)
+        if byte == '%' {
+            if index + 2 >= uri.len() { fail std.Malformed { at: index } }
+            let high = hex_digit(uri.byte(index + 1))?
+            let low = hex_digit(uri.byte(index + 2))?
+            let decoded = high * 16 + low
+            if decoded == 0 { fail std.Malformed { at: index } }
+            bytes.push_byte(decoded)
+            index += 3
+        } else {
+            bytes.push_byte(byte)
+            index += 1
+        }
+    }
+    bytes.to_str()?
+}
+
+priv fn is_png(path: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open(path, .Read)?
+    defer std.sys.close_quiet(move file)
+    let signature = std.bytes.Bytes.new()
+    let png: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10]
+    let _ = std.sys.Fs.read_at(file, 0, 8, mut signature)?
+    signature.view_of() == png
+}
+
+priv fn capture(path: str) -> u8 needs { ScreenshotPortal, std.Unsafe, std.mem.Arena, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    try {
+        let .Some(uri) = request_capture()? else {
+            std.sys.Stdio.eprintln("Captura cancelada.")
+            return 1
+        }
+        let source = file_path(uri)?
+        if !is_png(source)? {
+            std.sys.Stdio.eprintln("El portal no devolvió una imagen PNG.")
+            return 1
+        }
+        let _ = std.sys.Fs.copy_file_with(source, path, std.sys.CopyOptions { overwrite: .FailIfExists })?
+        std.sys.Stdio.write_out("Captura guardada en $path\n")?
+        0
+    } catch {
+        PortalError { code } => {
+            std.sys.Stdio.eprintln("No se pudo solicitar la captura (sd-bus: $code).")
+            1
+        },
+        std.Malformed { .. } => {
+            std.sys.Stdio.eprintln("El portal devolvió una ruta de imagen inválida.")
+            1
+        },
+        _ => ?
+    }
+}
+
+test "decode the portal file URI" {
+    assert file_path("file:///tmp/mi%20captura%25.png")? == "/tmp/mi captura%.png"
+    assert (try file_path("file:///tmp/captura%00.png")).is_err()
+    assert (try file_path("https://example.org/captura.png")).is_err()
+}

@@ -1,0 +1,16 @@
+namespace screenshooter
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host, ScreenshotPortal, std.Unsafe, std.mem.Arena } {
+        let args = std.os.args()
+        if args.len() == 1 && args[0] == "--portal-version" {
+            return portal_probe()?
+        }
+        if args.len() > 1 {
+            std.sys.Stdio.eprintln("Uso: blood run -- [captura.png | --portal-version]")
+            return 2
+        }
+        let path = args.get_cloned(0) ?? "captura.png"
+        capture(path)?
+    }
+}
