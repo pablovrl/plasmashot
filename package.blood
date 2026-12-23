@@ -4,6 +4,16 @@ Package {
     entry: "screenshooter.main"
     ffi: Ffi {
         symbols: [
+            "SDL_Init",
+            "SDL_Quit",
+            "SDL_CreateWindow",
+            "SDL_DestroyWindow",
+            "SDL_CreateRenderer",
+            "SDL_DestroyRenderer",
+            "SDL_SetRenderDrawColor",
+            "SDL_RenderClear",
+            "SDL_RenderPresent",
+            "SDL_WaitEvent",
             "sd_bus_open_user",
             "sd_bus_unref",
             "sd_bus_get_property_trivial",
@@ -25,7 +35,7 @@ Package {
             "sd_bus_message_exit_container",
         ]
         linux: Link {
-            libs: ["systemd"]
+            libs: ["systemd", "SDL3"]
         }
     }
 }

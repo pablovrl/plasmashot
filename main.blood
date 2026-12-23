@@ -1,7 +1,7 @@
 namespace screenshooter
 
 pub fn main() -> u8 fails { std.sys.IoError } {
-    provide { std.sys.Host, ScreenshotPortal, std.Unsafe, std.mem.Arena } {
+    provide { std.sys.Host, ScreenshotPortal, std.Unsafe, std.mem.Arena, PreviewWindow } {
         let args = std.os.args()
         if args.len() == 1 && args[0] == "--portal-version" {
             return portal_probe()?
@@ -10,16 +10,21 @@ pub fn main() -> u8 fails { std.sys.IoError } {
             std.sys.Stdio.eprintln("Uso: blood run -- [ruta.png | --portal-version]")
             return 2
         }
-        if args.len() == 1 {
-            return capture(args[0])?
-        }
-        let id = try { std.Uuid.v4()? } catch {
-            std.os.Errno { .. } => {
-                std.sys.Stdio.eprintln("No se pudo generar un nombre para la captura.")
-                return 1
+        let path = if args.len() == 1 {
+            args[0].clone()
+        } else {
+            let id = try { std.Uuid.v4()? } catch {
+                std.os.Errno { .. } => {
+                    std.sys.Stdio.eprintln("No se pudo generar un nombre para la captura.")
+                    return 1
+                }
             }
+            "capture-${id.text()}.png"
         }
-        let path = "capture-${id.text()}.png"
-        capture(path)?
+        let status = capture(path)?
+        if status != 0 {
+            return status
+        }
+        open_preview()
     }
 }

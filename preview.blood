@@ -1,0 +1,64 @@
+namespace screenshooter
+
+extern service PreviewWindow {
+    fn init(flags: u32) -> bool = "SDL_Init"
+    fn quit() = "SDL_Quit"
+    fn create(title: std.ffi.CStr, width: i32, height: i32, flags: u64) -> u64 = "SDL_CreateWindow"
+    fn destroy(window: u64) = "SDL_DestroyWindow"
+    fn create_renderer(window: u64, name: std.ffi.CStr) -> u64 = "SDL_CreateRenderer"
+    fn destroy_renderer(renderer: u64) = "SDL_DestroyRenderer"
+    fn set_color(renderer: u64, red: u8, green: u8, blue: u8, alpha: u8) -> bool = "SDL_SetRenderDrawColor"
+    fn clear(renderer: u64) -> bool = "SDL_RenderClear"
+    fn present(renderer: u64) -> bool = "SDL_RenderPresent"
+    fn wait_event(@ptr mut event: [u64]) -> bool = "SDL_WaitEvent"
+}
+
+priv const SDL_INIT_VIDEO: u32 = 0x20
+priv const SDL_EVENT_QUIT: u32 = 0x100
+priv const SDL_EVENT_WINDOW_EXPOSED: u32 = 0x204
+priv const SDL_EVENT_WINDOW_CLOSE_REQUESTED: u32 = 0x210
+priv const SDL_EVENT_KEY_DOWN: u32 = 0x300
+priv const SDL_KEY_ESCAPE: u32 = 27
+
+priv fn draw_preview(renderer: u64) -> bool needs { PreviewWindow } {
+    PreviewWindow.clear(renderer) && PreviewWindow.present(renderer)
+}
+
+priv fn run_preview() -> bool needs { PreviewWindow } {
+    if !PreviewWindow.init(SDL_INIT_VIDEO) { return false }
+    defer PreviewWindow.quit()
+
+    let window = PreviewWindow.create(c"Screenshooter", 800, 500, 0)
+    if window == 0 { return false }
+    defer PreviewWindow.destroy(window)
+
+    let renderer = PreviewWindow.create_renderer(window, c"software")
+    if renderer == 0 { return false }
+    defer PreviewWindow.destroy_renderer(renderer)
+    if !PreviewWindow.set_color(renderer, 24, 24, 24, 255) || !draw_preview(renderer) {
+        return false
+    }
+
+    // SDL_Event is 128 bytes. On little-endian Linux its type starts at byte
+    // zero, and SDL_KeyboardEvent.key starts at byte 28.
+    let event: [u64; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    while PreviewWindow.wait_event(mut event) {
+        let kind = (event[0] & 0xffffffff).to_u32()
+        if kind == SDL_EVENT_QUIT || kind == SDL_EVENT_WINDOW_CLOSE_REQUESTED {
+            return true
+        }
+        if kind == SDL_EVENT_KEY_DOWN && (event[3] >> 32).to_u32() == SDL_KEY_ESCAPE {
+            return true
+        }
+        if kind == SDL_EVENT_WINDOW_EXPOSED && !draw_preview(renderer) {
+            return false
+        }
+    }
+    false
+}
+
+priv fn open_preview() -> u8 needs { PreviewWindow, std.sys.Stdio } {
+    if run_preview() { return 0 }
+    std.sys.Stdio.eprintln("La captura se guardó, pero no se pudo abrir o mantener la ventana de vista previa.")
+    2
+}
