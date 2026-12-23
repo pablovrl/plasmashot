@@ -19,6 +19,7 @@ extern service PreviewWindow {
     fn presentation_rect(renderer: u64, @ptr mut rect: [f32]) -> bool = "SDL_GetRenderLogicalPresentationRect"
     fn convert_event(renderer: u64, @ptr mut event: [u64]) -> bool = "SDL_ConvertEventToRenderCoordinates"
     fn set_color(renderer: u64, red: u8, green: u8, blue: u8, alpha: u8) -> bool = "SDL_SetRenderDrawColor"
+    fn set_blend_mode(renderer: u64, mode: u32) -> bool = "SDL_SetRenderDrawBlendMode"
     fn clear(renderer: u64) -> bool = "SDL_RenderClear"
     fn present(renderer: u64) -> bool = "SDL_RenderPresent"
     fn wait_event(@ptr mut event: [u64]) -> bool = "SDL_WaitEvent"
@@ -32,6 +33,7 @@ priv const SDL_SYSTEM_CURSOR_CROSSHAIR: i32 = 3
 priv const SDL_PIXELFORMAT_RGBA32: u32 = 0x16762004
 priv const SDL_TEXTUREACCESS_STATIC: i32 = 0
 priv const SDL_LOGICAL_PRESENTATION_LETTERBOX: i32 = 2
+priv const SDL_BLENDMODE_BLEND: u32 = 1
 priv const SDL_EVENT_QUIT: u32 = 0x100
 priv const SDL_EVENT_WINDOW_EXPOSED: u32 = 0x204
 priv const SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED: u32 = 0x207
@@ -45,9 +47,10 @@ priv const SDL_KEY_R: u32 = 114
 priv const SDL_BUTTON_LEFT: u64 = 1
 
 priv struct Rectangles {
-    armed: bool = false,
+    annotation_armed: bool = false,
     start: Option<[f32; 2]> = .None,
     draft: Option<[f32; 4]> = .None,
+    selection: Option<[f32; 4]> = .None,
     placed: Vec<[f32; 4]> = [],
 }
 
@@ -56,8 +59,8 @@ priv fn update_rectangle(mut rectangles: Rectangles, kind: u32, event: [u64], wi
     let x = std.f32.from_bits((event[3] >> 32).to_u32())
     let y = std.f32.from_bits((event[4] & 0xffffffff).to_u32())
     let left_button = (event[3] & 0xff) == SDL_BUTTON_LEFT
-    let end_x = std.num.clamp(x, 0.0, width - 1.0)
-    let end_y = std.num.clamp(y, 0.0, height - 1.0)
+    let end_x = std.num.clamp(x, 0.0, width)
+    let end_y = std.num.clamp(y, 0.0, height)
     if kind == SDL_EVENT_MOUSE_BUTTON_DOWN {
         if left_button && x >= 0.0 && x < width && y >= 0.0 && y < height {
             rectangles.start = .Some([end_x, end_y])
@@ -70,10 +73,14 @@ priv fn update_rectangle(mut rectangles: Rectangles, kind: u32, event: [u64], wi
     let top = std.num.min(start[1], end_y)
     let rect = [left, top, std.num.max(start[0], end_x) - left, std.num.max(start[1], end_y) - top]
     if kind == SDL_EVENT_MOUSE_BUTTON_UP {
-        if rect[2] > 0.0 && rect[3] > 0.0 {
-            rectangles.placed.push(rect)
+        if rectangles.annotation_armed {
+            if rect[2] > 0.0 && rect[3] > 0.0 {
+                rectangles.placed.push(rect)
+            }
+        } else {
+            rectangles.selection = if rect[2] > 0.0 && rect[3] > 0.0 { .Some(rect) } else { .None }
         }
-        rectangles.armed = false
+        rectangles.annotation_armed = false
         rectangles.start = .None
         rectangles.draft = .None
     } else {
@@ -99,7 +106,27 @@ priv fn draw_outline(renderer: u64, rect: [f32; 4], stroke: f32) -> bool needs {
     PreviewWindow.fill_rects(renderer, edges, 4)
 }
 
-priv fn draw_preview(renderer: u64, texture: u64, rectangles: Rectangles, image_width: f32) -> bool needs { PreviewWindow } {
+priv fn draw_selection(renderer: u64, selection: [f32; 4], image_width: f32, image_height: f32, stroke: f32) -> bool needs { PreviewWindow } {
+    let x = selection[0]
+    let y = selection[1]
+    let width = selection[2]
+    let height = selection[3]
+    if width <= 0.0 || height <= 0.0 { return true }
+    let right = x + width
+    let bottom = y + height
+    let shade: [f32; 16] = [
+        0.0, 0.0, image_width, y,
+        0.0, bottom, image_width, image_height - bottom,
+        0.0, y, x, height,
+        right, y, image_width - right, height,
+    ]
+    PreviewWindow.set_color(renderer, 0, 0, 0, 128) &&
+        PreviewWindow.fill_rects(renderer, shade, 4) &&
+        PreviewWindow.set_color(renderer, 255, 255, 255, 255) &&
+        draw_outline(renderer, selection, stroke)
+}
+
+priv fn draw_preview(renderer: u64, texture: u64, rectangles: Rectangles, image_width: f32, image_height: f32) -> bool needs { PreviewWindow } {
     if !PreviewWindow.set_color(renderer, 24, 24, 24, 255) ||
         !PreviewWindow.clear(renderer) ||
         !PreviewWindow.render_texture(renderer, texture, 0, 0) ||
@@ -114,8 +141,16 @@ priv fn draw_preview(renderer: u64, texture: u64, rectangles: Rectangles, image_
     for rect in rectangles.placed {
         if !draw_outline(renderer, rect, stroke) { return false }
     }
+    let selection = rectangles.selection
     if rectangles.draft is .Some(rect) {
-        if !draw_outline(renderer, rect, stroke) { return false }
+        if rectangles.annotation_armed {
+            if !draw_outline(renderer, rect, stroke) { return false }
+        } else {
+            selection = .Some(rect)
+        }
+    }
+    if selection is .Some(rect) {
+        if !draw_selection(renderer, rect, image_width, image_height, stroke / 3.0) { return false }
     }
     PreviewWindow.present(renderer)
 }
@@ -148,7 +183,8 @@ priv fn run_preview(frame: image.Image) -> bool needs { PreviewWindow } {
     let rectangles = Rectangles {}
     if !PreviewWindow.update_texture(texture, 0, frame.pixels, width * 4) ||
         !PreviewWindow.set_presentation(renderer, width, height, SDL_LOGICAL_PRESENTATION_LETTERBOX) ||
-        !draw_preview(renderer, texture, rectangles, width.to_f32()) {
+        !PreviewWindow.set_blend_mode(renderer, SDL_BLENDMODE_BLEND) ||
+        !draw_preview(renderer, texture, rectangles, width.to_f32(), height.to_f32()) {
         return false
     }
 
@@ -167,22 +203,23 @@ priv fn run_preview(frame: image.Image) -> bool needs { PreviewWindow } {
             if kind == SDL_EVENT_KEY_DOWN && ((event[4] >> 40) & 0xff) == 0 {
                 let key = (event[3] >> 32).to_u32()
                 if key == SDL_KEY_ESCAPE { return true }
-                if key == SDL_KEY_R {
-                    rectangles.armed = true
+                if key == SDL_KEY_R && rectangles.start.is_none() {
+                    rectangles.annotation_armed = true
                 }
             }
             if kind == SDL_EVENT_WINDOW_EXPOSED || kind == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED {
                 redraw = true
             }
-            if rectangles.armed &&
-                (kind == SDL_EVENT_MOUSE_MOTION || kind == SDL_EVENT_MOUSE_BUTTON_DOWN || kind == SDL_EVENT_MOUSE_BUTTON_UP) &&
+            let drag_event = rectangles.start.is_some() &&
+                (kind == SDL_EVENT_MOUSE_MOTION || kind == SDL_EVENT_MOUSE_BUTTON_UP)
+            if (kind == SDL_EVENT_MOUSE_BUTTON_DOWN || drag_event) &&
                 PreviewWindow.convert_event(renderer, mut event) {
                 if update_rectangle(mut rectangles, kind, event, width.to_f32(), height.to_f32()) {
                     redraw = true
                 }
             }
         }
-        if redraw && !draw_preview(renderer, texture, rectangles, width.to_f32()) {
+        if redraw && !draw_preview(renderer, texture, rectangles, width.to_f32(), height.to_f32()) {
             return false
         }
     }

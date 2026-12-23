@@ -23,6 +23,7 @@ Package {
             "SDL_GetRenderLogicalPresentationRect",
             "SDL_ConvertEventToRenderCoordinates",
             "SDL_SetRenderDrawColor",
+            "SDL_SetRenderDrawBlendMode",
             "SDL_RenderClear",
             "SDL_RenderPresent",
             "SDL_WaitEvent",
