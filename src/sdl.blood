@@ -1,0 +1,93 @@
+namespace screenshooter
+
+extern service PreviewWindow {
+    fn init(flags: u32) -> bool = "SDL_Init"
+    fn quit() = "SDL_Quit"
+    fn create(title: std.ffi.CStr, width: i32, height: i32, flags: u64) -> u64 = "SDL_CreateWindow"
+    fn destroy(window: u64) = "SDL_DestroyWindow"
+    fn set_fullscreen(window: u64, fullscreen: bool) -> bool = "SDL_SetWindowFullscreen"
+    fn display_for_window(window: u64) -> u32 = "SDL_GetDisplayForWindow"
+    fn set_window_position(window: u64, x: i32, y: i32) -> bool = "SDL_SetWindowPosition"
+    fn create_system_cursor(kind: i32) -> u64 = "SDL_CreateSystemCursor"
+    fn set_cursor(cursor: u64) -> bool = "SDL_SetCursor"
+    fn destroy_cursor(cursor: u64) = "SDL_DestroyCursor"
+    fn create_renderer(window: u64, name: u64) -> u64 = "SDL_CreateRenderer"
+    fn destroy_renderer(renderer: u64) = "SDL_DestroyRenderer"
+    fn set_presentation(renderer: u64, width: i32, height: i32, mode: i32) -> bool = "SDL_SetRenderLogicalPresentation"
+    fn set_clip(renderer: u64, @ptr rect: [i32]) -> bool = "SDL_SetRenderClipRect"
+    fn create_texture(renderer: u64, format: u32, access: i32, width: i32, height: i32) -> u64 = "SDL_CreateTexture"
+    fn destroy_texture(texture: u64) = "SDL_DestroyTexture"
+    fn update_texture(texture: u64, rect: u64, @ptr pixels: [u8], pitch: i32) -> bool = "SDL_UpdateTexture"
+    fn render_texture(renderer: u64, texture: u64, @ptr source: [f32], destination: u64) -> bool = "SDL_RenderTexture"
+    fn fill_rects(renderer: u64, @ptr rects: [f32], count: i32) -> bool = "SDL_RenderFillRects"
+    fn presentation_rect(renderer: u64, @ptr mut rect: [f32]) -> bool = "SDL_GetRenderLogicalPresentationRect"
+    fn convert_event(renderer: u64, @ptr mut event: [u64]) -> bool = "SDL_ConvertEventToRenderCoordinates"
+    fn set_color(renderer: u64, red: u8, green: u8, blue: u8, alpha: u8) -> bool = "SDL_SetRenderDrawColor"
+    fn set_blend_mode(renderer: u64, mode: u32) -> bool = "SDL_SetRenderDrawBlendMode"
+    fn clear(renderer: u64) -> bool = "SDL_RenderClear"
+    fn present(renderer: u64) -> bool = "SDL_RenderPresent"
+    fn wait_event(@ptr mut event: [u64]) -> bool = "SDL_WaitEvent"
+    fn poll_event(@ptr mut event: [u64]) -> bool = "SDL_PollEvent"
+}
+
+priv const SDL_INIT_VIDEO: u32 = 0x20
+priv const SDL_WINDOW_FULLSCREEN: u64 = 0x01
+priv const SDL_WINDOW_RESIZABLE: u64 = 0x20
+priv const SDL_WINDOWPOS_CENTERED_MASK: u32 = 0x2fff0000
+priv const SDL_SYSTEM_CURSOR_CROSSHAIR: i32 = 3
+priv const SDL_PIXELFORMAT_RGBA32: u32 = 0x16762004
+priv const SDL_TEXTUREACCESS_STATIC: i32 = 0
+priv const SDL_LOGICAL_PRESENTATION_LETTERBOX: i32 = 2
+priv const SDL_BLENDMODE_BLEND: u32 = 1
+priv const SDL_EVENT_QUIT: u32 = 0x100
+priv const SDL_EVENT_WINDOW_EXPOSED: u32 = 0x204
+priv const SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED: u32 = 0x207
+priv const SDL_EVENT_WINDOW_CLOSE_REQUESTED: u32 = 0x210
+priv const SDL_EVENT_KEY_DOWN: u32 = 0x300
+priv const SDL_EVENT_MOUSE_MOTION: u32 = 0x400
+priv const SDL_EVENT_MOUSE_BUTTON_DOWN: u32 = 0x401
+priv const SDL_EVENT_MOUSE_BUTTON_UP: u32 = 0x402
+priv const SDL_KEY_ESCAPE: u32 = 27
+priv const SDL_KEY_R: u32 = 114
+priv const SDL_BUTTON_LEFT: u64 = 1
+
+priv struct SdlEvent {
+    // SDL_Event is 128 bytes and must accommodate 64-bit fields.
+    words: [u64; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+}
+
+@derive(Copy)
+priv enum PreviewEvent { Ignore, Close, Redraw, ArmAnnotation, Pointer(PointerEvent) }
+
+priv fn wait_event(mut event: SdlEvent) -> bool needs { PreviewWindow } {
+    PreviewWindow.wait_event(mut event.words)
+}
+
+priv fn poll_event(mut event: SdlEvent) -> bool needs { PreviewWindow } {
+    PreviewWindow.poll_event(mut event.words)
+}
+
+priv fn decode_event(mut event: SdlEvent, renderer: u64) -> PreviewEvent needs { PreviewWindow } {
+    // Offsets below follow the little-endian Linux SDL3 ABI.
+    let kind = (event.words[0] & 0xffffffff).to_u32()
+    if kind == SDL_EVENT_QUIT || kind == SDL_EVENT_WINDOW_CLOSE_REQUESTED { return .Close }
+    if kind == SDL_EVENT_WINDOW_EXPOSED || kind == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED { return .Redraw }
+    if kind == SDL_EVENT_KEY_DOWN && ((event.words[4] >> 40) & 0xff) == 0 {
+        let key = (event.words[3] >> 32).to_u32()
+        if key == SDL_KEY_ESCAPE { return .Close }
+        if key == SDL_KEY_R { return .ArmAnnotation }
+    }
+    let motion = kind == SDL_EVENT_MOUSE_MOTION
+    let button = kind == SDL_EVENT_MOUSE_BUTTON_DOWN || kind == SDL_EVENT_MOUSE_BUTTON_UP
+    if !(motion || (button && (event.words[3] & 0xff) == SDL_BUTTON_LEFT)) ||
+        !PreviewWindow.convert_event(renderer, mut event.words) {
+        return .Ignore
+    }
+    let point = Point {
+        x: std.f32.from_bits((event.words[3] >> 32).to_u32()),
+        y: std.f32.from_bits((event.words[4] & 0xffffffff).to_u32()),
+    }
+    if motion { return .Pointer(.Motion(point)) }
+    if kind == SDL_EVENT_MOUSE_BUTTON_DOWN { return .Pointer(.Press(point)) }
+    .Pointer(.Release(point))
+}

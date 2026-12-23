@@ -1,5 +1,19 @@
 namespace screenshooter
 
+priv fn portal_probe() -> u8 needs { ScreenshotPortal, std.sys.Stdio } fails { std.sys.IoError } {
+    try {
+        let value = version()?
+        std.sys.Stdio.write_out("Screenshot.version: $value\n")?
+        0
+    } catch {
+        PortalError { code } => {
+            std.sys.Stdio.eprintln("No se pudo consultar el portal (sd-bus: $code).")
+            1
+        },
+        _ => ?
+    }
+}
+
 pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.Host, ScreenshotPortal, std.Unsafe, std.mem.Arena, PreviewWindow } {
         let args = std.os.args()

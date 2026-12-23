@@ -1,0 +1,149 @@
+namespace screenshooter
+
+priv fn draw_outline(renderer: u64, rect: Rect, stroke: f32) -> bool needs { PreviewWindow } {
+    if !has_area(rect) { return true }
+    let horizontal = std.num.min(stroke, rect.height)
+    let vertical = std.num.min(stroke, rect.width)
+    let edges: [f32; 16] = [
+        rect.x, rect.y, rect.width, horizontal,
+        rect.x, rect.y + rect.height - horizontal, rect.width, horizontal,
+        rect.x, rect.y, vertical, rect.height,
+        rect.x + rect.width - vertical, rect.y, vertical, rect.height,
+    ]
+    PreviewWindow.fill_rects(renderer, edges, 4)
+}
+
+priv fn draw_selection(renderer: u64, selection: Rect, view: Rect, stroke: f32) -> bool needs { PreviewWindow } {
+    if !has_area(selection) { return true }
+    let right = selection.x + selection.width
+    let bottom = selection.y + selection.height
+    let shade: [f32; 16] = [
+        0.0, 0.0, view.width, selection.y,
+        0.0, bottom, view.width, view.height - bottom,
+        0.0, selection.y, selection.x, selection.height,
+        right, selection.y, view.width - right, selection.height,
+    ]
+    PreviewWindow.set_color(renderer, 0, 0, 0, 128) &&
+        PreviewWindow.fill_rects(renderer, shade, 4) &&
+        PreviewWindow.set_color(renderer, 255, 255, 255, 255) &&
+        draw_outline(renderer, selection, stroke)
+}
+
+priv fn draw_preview(renderer: u64, texture: u64, editor: Editor) -> bool needs { PreviewWindow } {
+    let view = editor.view
+    let source: [f32; 4] = [view.x, view.y, view.width, view.height]
+    if !PreviewWindow.set_color(renderer, 24, 24, 24, 255) ||
+        !PreviewWindow.clear(renderer) ||
+        !PreviewWindow.render_texture(renderer, texture, source, 0) ||
+        !PreviewWindow.set_color(renderer, 255, 32, 32, 255) {
+        return false
+    }
+    // Keep each annotation edge three output pixels thick at any zoom.
+    let viewport: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    if !PreviewWindow.presentation_rect(renderer, mut viewport) { return false }
+    if viewport[2] <= 0.0 { return PreviewWindow.present(renderer) }
+    let stroke = 3.0 * view.width / viewport[2]
+    for rect in editor.annotations {
+        if !draw_outline(renderer, relative_to(rect, view), stroke) { return false }
+    }
+    if editor.draft is .Some(rect) {
+        let local = relative_to(rect, view)
+        if editor.mode == .Editing {
+            if !draw_outline(renderer, local, stroke) { return false }
+        } else if !draw_selection(renderer, local, view, stroke / 3.0) {
+            return false
+        }
+    }
+    PreviewWindow.present(renderer)
+}
+
+priv fn show_crop(window: u64, renderer: u64, crop: Rect) -> bool needs { PreviewWindow } {
+    let width = crop.width.to_i32()
+    let height = crop.height.to_i32()
+    let clip: [i32; 4] = [0, 0, width, height]
+    let display = PreviewWindow.display_for_window(window)
+    if !PreviewWindow.set_fullscreen(window, false) ||
+        !PreviewWindow.set_presentation(renderer, width, height, SDL_LOGICAL_PRESENTATION_LETTERBOX) ||
+        !PreviewWindow.set_clip(renderer, clip) {
+        return false
+    }
+    let centered = (SDL_WINDOWPOS_CENTERED_MASK | (display & 0xffff)).to_i32()
+    // Positioning is optional: Wayland leaves it to the compositor.
+    let _ = PreviewWindow.set_window_position(window, centered, centered)
+    true
+}
+
+priv fn run_preview(frame: image.Image) -> bool needs { PreviewWindow } {
+    if !PreviewWindow.init(SDL_INIT_VIDEO) { return false }
+    defer PreviewWindow.quit()
+
+    let window = PreviewWindow.create(c"Screenshooter", 800, 500, SDL_WINDOW_FULLSCREEN | SDL_WINDOW_RESIZABLE)
+    if window == 0 { return false }
+    defer PreviewWindow.destroy(window)
+
+    let cursor = PreviewWindow.create_system_cursor(SDL_SYSTEM_CURSOR_CROSSHAIR)
+    defer {
+        if cursor != 0 { PreviewWindow.destroy_cursor(cursor) }
+    }
+    if cursor != 0 {
+        let _ = PreviewWindow.set_cursor(cursor)
+    }
+    // Let SDL prefer an accelerated renderer and fall back if needed.
+    let renderer = PreviewWindow.create_renderer(window, 0)
+    if renderer == 0 { return false }
+    defer PreviewWindow.destroy_renderer(renderer)
+
+    let width = frame.w.to_i32()
+    let height = frame.h.to_i32()
+    let texture = PreviewWindow.create_texture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, width, height)
+    if texture == 0 { return false }
+    defer PreviewWindow.destroy_texture(texture)
+    let editor = Editor { view: Rect { x: 0.0, y: 0.0, width: width.to_f32(), height: height.to_f32() } }
+    if !PreviewWindow.update_texture(texture, 0, frame.pixels, width * 4) ||
+        !PreviewWindow.set_presentation(renderer, width, height, SDL_LOGICAL_PRESENTATION_LETTERBOX) ||
+        !PreviewWindow.set_blend_mode(renderer, SDL_BLENDMODE_BLEND) ||
+        !draw_preview(renderer, texture, editor) {
+        return false
+    }
+
+    let event = SdlEvent {}
+    while wait_event(mut event) {
+        // Apply a burst of input in order, then present only its latest state.
+        let redraw = false
+        for index in 0..64 {
+            if index > 0 && !poll_event(mut event) { break }
+            match decode_event(mut event, renderer) {
+                .Ignore => (),
+                .Close => return true,
+                .Redraw => { redraw = true },
+                .ArmAnnotation => arm_annotation(mut editor),
+                .Pointer(pointer) => {
+                    match handle_pointer(mut editor, pointer) {
+                        .Unchanged => (),
+                        .Redraw => { redraw = true },
+                        .Crop(crop) => {
+                            if !show_crop(window, renderer, crop) { return false }
+                            redraw = true
+                            break
+                        },
+                    }
+                },
+            }
+        }
+        if redraw && !draw_preview(renderer, texture, editor) { return false }
+    }
+    false
+}
+
+priv fn open_preview(path: str) -> u8 needs { PreviewWindow, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let png = std.sys.Fs.read(path)?
+    let frame = try { image.png_decode(png, image.Caps.default(), .Libpng)? } catch {
+        error => {
+            std.sys.Stdio.eprintln("La captura se guardó, pero no se pudo mostrar el PNG: ${std.text.show(error)}.")
+            return 2
+        }
+    }
+    if run_preview(frame) { return 0 }
+    std.sys.Stdio.eprintln("La captura se guardó, pero no se pudo abrir o mantener la ventana de vista previa.")
+    2
+}

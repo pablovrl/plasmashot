@@ -1,0 +1,142 @@
+namespace screenshooter
+
+@derive(Copy)
+priv struct Point { x: f32, y: f32 }
+
+@derive(Copy)
+priv struct Rect { x: f32, y: f32, width: f32, height: f32 }
+
+priv fn relative_to(rect: Rect, view: Rect) -> Rect {
+    Rect { x: rect.x - view.x, y: rect.y - view.y, ..rect }
+}
+
+priv fn has_area(rect: Rect) -> bool {
+    rect.width > 0.0 && rect.height > 0.0
+}
+
+priv fn pixel_crop(selection: Rect, view: Rect) -> Rect {
+    let x = selection.x.floor()
+    let y = selection.y.floor()
+    let right = std.num.min((selection.x + selection.width).ceil(), view.width)
+    let bottom = std.num.min((selection.y + selection.height).ceil(), view.height)
+    Rect { x, y, width: right - x, height: bottom - y }
+}
+
+@derive(Copy)
+priv enum PointerEvent { Press(Point), Motion(Point), Release(Point) }
+
+@derive(Copy)
+priv enum EditorUpdate { Unchanged, Redraw, Crop(Rect) }
+
+@derive(Copy, Eq)
+priv enum EditorMode { Selection, Editing }
+
+priv struct Editor {
+    view: Rect,
+    mode: EditorMode = .Selection,
+    annotation_armed: bool = false,
+    start: Option<Point> = .None,
+    draft: Option<Rect> = .None,
+    annotations: Vec<Rect> = [],
+}
+
+priv fn arm_annotation(mut editor: Editor) {
+    if editor.mode == .Editing && editor.start.is_none() {
+        editor.annotation_armed = true
+    }
+}
+
+priv fn handle_pointer(mut editor: Editor, event: PointerEvent) -> EditorUpdate {
+    match event {
+        .Press(point) => {
+            if (editor.mode == .Selection || editor.annotation_armed) &&
+                point.x >= 0.0 && point.x < editor.view.width &&
+                point.y >= 0.0 && point.y < editor.view.height {
+                editor.start = .Some(point)
+            }
+            .Unchanged
+        },
+        .Motion(point) => {
+            let .Some(start) = editor.start else { return .Unchanged }
+            editor.draft = .Some(drag_rect(start, point, editor.view))
+            .Redraw
+        },
+        .Release(point) => {
+            let .Some(start) = editor.start else { return .Unchanged }
+            let rect = drag_rect(start, point, editor.view)
+            editor.annotation_armed = false
+            editor.start = .None
+            editor.draft = .None
+            if !has_area(rect) { return .Redraw }
+            if editor.mode == .Editing {
+                editor.annotations.push(rect)
+                return .Redraw
+            }
+            editor.view = pixel_crop(rect, editor.view)
+            editor.mode = .Editing
+            .Crop(editor.view)
+        },
+    }
+}
+
+priv fn drag_rect(start: Point, end: Point, view: Rect) -> Rect {
+    let end_x = std.num.clamp(end.x, 0.0, view.width)
+    let end_y = std.num.clamp(end.y, 0.0, view.height)
+    let left = std.num.min(start.x, end_x)
+    let top = std.num.min(start.y, end_y)
+    // Keep all shapes in the original screenshot's coordinates.
+    Rect {
+        x: left + view.x,
+        y: top + view.y,
+        width: std.num.max(start.x, end_x) - left,
+        height: std.num.max(start.y, end_y) - top,
+    }
+}
+
+test "a reverse drag clips and rounds the crop to screenshot pixels" {
+    let editor = Editor { view: Rect { x: 0.0, y: 0.0, width: 100.0, height: 80.0 } }
+    let _ = handle_pointer(mut editor, .Press(Point { x: 80.5, y: 70.25 }))
+    let _ = handle_pointer(mut editor, .Motion(Point { x: -10.0, y: 12.5 }))
+    assert editor.draft.is_some()
+    let .Crop(crop) = handle_pointer(mut editor, .Release(Point { x: -10.0, y: 12.5 })) else {
+        assert false
+        return
+    }
+    assert crop.x == 0.0 && crop.y == 12.0
+    assert crop.width == 81.0 && crop.height == 59.0
+    assert editor.mode == .Editing && editor.draft.is_none()
+}
+
+test "the rectangle shortcut is ignored until a region is selected" {
+    let editor = Editor { view: Rect { x: 0.0, y: 0.0, width: 100.0, height: 80.0 } }
+    let start = Point { x: 5.0, y: 10.0 }
+    arm_annotation(mut editor)
+    assert !editor.annotation_armed
+    let _ = handle_pointer(mut editor, .Press(start))
+    let _ = handle_pointer(mut editor, .Release(start))
+    assert editor.mode == .Selection
+
+    let _ = handle_pointer(mut editor, .Press(start))
+    arm_annotation(mut editor)
+    let result = handle_pointer(mut editor, .Release(Point { x: 25.0, y: 35.0 }))
+    assert result is .Crop(_)
+    assert editor.mode == .Editing
+    assert editor.annotations.is_empty()
+}
+
+test "annotations in the cropped view retain screenshot coordinates" {
+    let editor = Editor {
+        view: Rect { x: 20.0, y: 30.0, width: 100.0, height: 80.0 },
+        mode: .Editing,
+    }
+    let _ = handle_pointer(mut editor, .Press(Point { x: 5.0, y: 10.0 }))
+    assert editor.start.is_none()
+    arm_annotation(mut editor)
+    let _ = handle_pointer(mut editor, .Press(Point { x: 5.0, y: 10.0 }))
+    let _ = handle_pointer(mut editor, .Release(Point { x: 25.0, y: 35.0 }))
+    assert editor.annotations.len() == 1
+    assert editor.mode == .Editing
+    let rect = editor.annotations[0]
+    assert rect.x == 25.0 && rect.y == 40.0
+    assert rect.width == 20.0 && rect.height == 25.0
+}

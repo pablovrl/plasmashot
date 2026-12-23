@@ -51,20 +51,6 @@ priv fn version() -> u32 needs { ScreenshotPortal } fails { PortalError } {
     value[0]
 }
 
-priv fn portal_probe() -> u8 needs { ScreenshotPortal, std.sys.Stdio } fails { std.sys.IoError } {
-    try {
-        let value = version()?
-        std.sys.Stdio.write_out("Screenshot.version: $value\n")?
-        0
-    } catch {
-        PortalError { code } => {
-            std.sys.Stdio.eprintln("No se pudo consultar el portal (sd-bus: $code).")
-            1
-        },
-        _ => ?
-    }
-}
-
 priv fn read_string(address: u64) -> str needs { std.Unsafe } fails { std.Malformed } {
     let pointer = std.ffi.Ptr.from_raw<u8>(address)
     let bytes = std.bytes.Bytes.new()
@@ -159,75 +145,4 @@ priv fn request_capture() -> Option<str> needs { ScreenshotPortal, std.Unsafe, s
             require_ok(ScreenshotPortal.wait(bus, std.u64.MAX))?
         }
     }
-}
-
-priv fn hex_digit(byte: u8) -> u8 fails { std.Malformed } {
-    if byte >= '0' && byte <= '9' { return byte - '0' }
-    if byte >= 'a' && byte <= 'f' { return byte - 'a' + 10 }
-    if byte >= 'A' && byte <= 'F' { return byte - 'A' + 10 }
-    fail std.Malformed { at: 0 }
-}
-
-priv fn file_path(uri: str) -> str fails { std.Malformed } {
-    if !uri.starts_with("file:///") { fail std.Malformed { at: 0 } }
-    let bytes = std.bytes.Bytes.new()
-    let index: u64 = 7
-    while index < uri.len() {
-        let byte = uri.byte(index)
-        if byte == '%' {
-            if index + 2 >= uri.len() { fail std.Malformed { at: index } }
-            let high = hex_digit(uri.byte(index + 1))?
-            let low = hex_digit(uri.byte(index + 2))?
-            let decoded = high * 16 + low
-            if decoded == 0 { fail std.Malformed { at: index } }
-            bytes.push_byte(decoded)
-            index += 3
-        } else {
-            bytes.push_byte(byte)
-            index += 1
-        }
-    }
-    bytes.to_str()?
-}
-
-priv fn is_png(path: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
-    let file = std.sys.Fs.open(path, .Read)?
-    defer std.sys.close_quiet(move file)
-    let signature = std.bytes.Bytes.new()
-    let png: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10]
-    let _ = std.sys.Fs.read_at(file, 0, 8, mut signature)?
-    signature.view_of() == png
-}
-
-priv fn capture(path: str) -> u8 needs { ScreenshotPortal, std.Unsafe, std.mem.Arena, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
-    try {
-        let .Some(uri) = request_capture()? else {
-            std.sys.Stdio.eprintln("Captura cancelada.")
-            return 1
-        }
-        let source = file_path(uri)?
-        if !is_png(source)? {
-            std.sys.Stdio.eprintln("El portal no devolvió una imagen PNG.")
-            return 1
-        }
-        let _ = std.sys.Fs.copy_file_with(source, path, std.sys.CopyOptions { overwrite: .FailIfExists })?
-        std.sys.Stdio.write_out("Captura guardada en $path\n")?
-        0
-    } catch {
-        PortalError { code } => {
-            std.sys.Stdio.eprintln("No se pudo solicitar la captura (sd-bus: $code).")
-            1
-        },
-        std.Malformed { .. } => {
-            std.sys.Stdio.eprintln("El portal devolvió una ruta de imagen inválida.")
-            1
-        },
-        _ => ?
-    }
-}
-
-test "decode the portal file URI" {
-    assert file_path("file:///tmp/mi%20captura%25.png")? == "/tmp/mi captura%.png"
-    assert (try file_path("file:///tmp/captura%00.png")).is_err()
-    assert (try file_path("https://example.org/captura.png")).is_err()
 }

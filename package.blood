@@ -1,6 +1,7 @@
 Package {
     name: "screenshooter"
     version: "0.1.0"
+    src: "src"
     entry: "screenshooter.main"
     deps: [Dep { name: "image", source: .Blood }]
     ffi: Ffi {
