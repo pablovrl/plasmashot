@@ -7,6 +7,11 @@ extern service PreviewWindow {
     fn destroy(window: u64) = "SDL_DestroyWindow"
     fn create_renderer(window: u64, name: std.ffi.CStr) -> u64 = "SDL_CreateRenderer"
     fn destroy_renderer(renderer: u64) = "SDL_DestroyRenderer"
+    fn set_presentation(renderer: u64, width: i32, height: i32, mode: i32) -> bool = "SDL_SetRenderLogicalPresentation"
+    fn create_texture(renderer: u64, format: u32, access: i32, width: i32, height: i32) -> u64 = "SDL_CreateTexture"
+    fn destroy_texture(texture: u64) = "SDL_DestroyTexture"
+    fn update_texture(texture: u64, rect: u64, @ptr pixels: [u8], pitch: i32) -> bool = "SDL_UpdateTexture"
+    fn render_texture(renderer: u64, texture: u64, source: u64, destination: u64) -> bool = "SDL_RenderTexture"
     fn set_color(renderer: u64, red: u8, green: u8, blue: u8, alpha: u8) -> bool = "SDL_SetRenderDrawColor"
     fn clear(renderer: u64) -> bool = "SDL_RenderClear"
     fn present(renderer: u64) -> bool = "SDL_RenderPresent"
@@ -14,17 +19,22 @@ extern service PreviewWindow {
 }
 
 priv const SDL_INIT_VIDEO: u32 = 0x20
+priv const SDL_PIXELFORMAT_RGBA32: u32 = 0x16762004
+priv const SDL_TEXTUREACCESS_STATIC: i32 = 0
+priv const SDL_LOGICAL_PRESENTATION_LETTERBOX: i32 = 2
 priv const SDL_EVENT_QUIT: u32 = 0x100
 priv const SDL_EVENT_WINDOW_EXPOSED: u32 = 0x204
 priv const SDL_EVENT_WINDOW_CLOSE_REQUESTED: u32 = 0x210
 priv const SDL_EVENT_KEY_DOWN: u32 = 0x300
 priv const SDL_KEY_ESCAPE: u32 = 27
 
-priv fn draw_preview(renderer: u64) -> bool needs { PreviewWindow } {
-    PreviewWindow.clear(renderer) && PreviewWindow.present(renderer)
+priv fn draw_preview(renderer: u64, texture: u64) -> bool needs { PreviewWindow } {
+    PreviewWindow.clear(renderer) &&
+        PreviewWindow.render_texture(renderer, texture, 0, 0) &&
+        PreviewWindow.present(renderer)
 }
 
-priv fn run_preview() -> bool needs { PreviewWindow } {
+priv fn run_preview(frame: image.Image) -> bool needs { PreviewWindow } {
     if !PreviewWindow.init(SDL_INIT_VIDEO) { return false }
     defer PreviewWindow.quit()
 
@@ -35,7 +45,16 @@ priv fn run_preview() -> bool needs { PreviewWindow } {
     let renderer = PreviewWindow.create_renderer(window, c"software")
     if renderer == 0 { return false }
     defer PreviewWindow.destroy_renderer(renderer)
-    if !PreviewWindow.set_color(renderer, 24, 24, 24, 255) || !draw_preview(renderer) {
+
+    let width = frame.w.to_i32()
+    let height = frame.h.to_i32()
+    let texture = PreviewWindow.create_texture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, width, height)
+    if texture == 0 { return false }
+    defer PreviewWindow.destroy_texture(texture)
+    if !PreviewWindow.update_texture(texture, 0, frame.pixels, width * 4) ||
+        !PreviewWindow.set_presentation(renderer, width, height, SDL_LOGICAL_PRESENTATION_LETTERBOX) ||
+        !PreviewWindow.set_color(renderer, 24, 24, 24, 255) ||
+        !draw_preview(renderer, texture) {
         return false
     }
 
@@ -50,15 +69,22 @@ priv fn run_preview() -> bool needs { PreviewWindow } {
         if kind == SDL_EVENT_KEY_DOWN && (event[3] >> 32).to_u32() == SDL_KEY_ESCAPE {
             return true
         }
-        if kind == SDL_EVENT_WINDOW_EXPOSED && !draw_preview(renderer) {
+        if kind == SDL_EVENT_WINDOW_EXPOSED && !draw_preview(renderer, texture) {
             return false
         }
     }
     false
 }
 
-priv fn open_preview() -> u8 needs { PreviewWindow, std.sys.Stdio } {
-    if run_preview() { return 0 }
+priv fn open_preview(path: str) -> u8 needs { PreviewWindow, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let png = std.sys.Fs.read(path)?
+    let frame = try { image.png_decode(png, image.Caps.default(), .Libpng)? } catch {
+        error => {
+            std.sys.Stdio.eprintln("La captura se guardó, pero no se pudo mostrar el PNG: ${std.text.show(error)}.")
+            return 2
+        }
+    }
+    if run_preview(frame) { return 0 }
     std.sys.Stdio.eprintln("La captura se guardó, pero no se pudo abrir o mantener la ventana de vista previa.")
     2
 }
