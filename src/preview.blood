@@ -1,7 +1,6 @@
 namespace screenshooter
 
 priv fn draw_outline(renderer: u64, rect: Rect, stroke: f32) -> bool needs { PreviewWindow } {
-    if !has_area(rect) { return true }
     let horizontal = std.num.min(stroke, rect.height)
     let vertical = std.num.min(stroke, rect.width)
     let edges: [f32; 16] = [
@@ -14,7 +13,6 @@ priv fn draw_outline(renderer: u64, rect: Rect, stroke: f32) -> bool needs { Pre
 }
 
 priv fn draw_selection(renderer: u64, selection: Rect, view: Rect, stroke: f32) -> bool needs { PreviewWindow } {
-    if !has_area(selection) { return true }
     let right = selection.x + selection.width
     let bottom = selection.y + selection.height
     let shade: [f32; 16] = [
@@ -30,7 +28,6 @@ priv fn draw_selection(renderer: u64, selection: Rect, view: Rect, stroke: f32) 
 }
 
 priv fn draw_selection_size(renderer: u64, draft: DragDraft, view: Rect, pixels_per_unit: f32) -> bool needs { PreviewWindow } {
-    if !has_area(draft.bounds) { return true }
     let crop = pixel_crop(draft.bounds, view)
     let width = crop.width.to_u64()
     let height = crop.height.to_u64()
@@ -74,7 +71,7 @@ priv fn draw_preview(renderer: u64, texture: u64, editor: Editor) -> bool needs 
     for rect in editor.annotations {
         if !draw_outline(renderer, relative_to(rect, view), stroke) { return false }
     }
-    if editor.draft is .Some(draft) {
+    if editor.draft is .Some(draft) && has_area(draft.bounds) {
         let local = relative_to(draft.bounds, view)
         if editor.mode == .Editing {
             if !draw_outline(renderer, local, stroke) { return false }
