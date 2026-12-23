@@ -5,16 +5,20 @@ extern service PreviewWindow {
     fn quit() = "SDL_Quit"
     fn create(title: std.ffi.CStr, width: i32, height: i32, flags: u64) -> u64 = "SDL_CreateWindow"
     fn destroy(window: u64) = "SDL_DestroyWindow"
+    fn set_fullscreen(window: u64, fullscreen: bool) -> bool = "SDL_SetWindowFullscreen"
+    fn display_for_window(window: u64) -> u32 = "SDL_GetDisplayForWindow"
+    fn set_window_position(window: u64, x: i32, y: i32) -> bool = "SDL_SetWindowPosition"
     fn create_system_cursor(kind: i32) -> u64 = "SDL_CreateSystemCursor"
     fn set_cursor(cursor: u64) -> bool = "SDL_SetCursor"
     fn destroy_cursor(cursor: u64) = "SDL_DestroyCursor"
     fn create_renderer(window: u64, name: u64) -> u64 = "SDL_CreateRenderer"
     fn destroy_renderer(renderer: u64) = "SDL_DestroyRenderer"
     fn set_presentation(renderer: u64, width: i32, height: i32, mode: i32) -> bool = "SDL_SetRenderLogicalPresentation"
+    fn set_clip(renderer: u64, @ptr rect: [i32]) -> bool = "SDL_SetRenderClipRect"
     fn create_texture(renderer: u64, format: u32, access: i32, width: i32, height: i32) -> u64 = "SDL_CreateTexture"
     fn destroy_texture(texture: u64) = "SDL_DestroyTexture"
     fn update_texture(texture: u64, rect: u64, @ptr pixels: [u8], pitch: i32) -> bool = "SDL_UpdateTexture"
-    fn render_texture(renderer: u64, texture: u64, source: u64, destination: u64) -> bool = "SDL_RenderTexture"
+    fn render_texture(renderer: u64, texture: u64, @ptr source: [f32], destination: u64) -> bool = "SDL_RenderTexture"
     fn fill_rects(renderer: u64, @ptr rects: [f32], count: i32) -> bool = "SDL_RenderFillRects"
     fn presentation_rect(renderer: u64, @ptr mut rect: [f32]) -> bool = "SDL_GetRenderLogicalPresentationRect"
     fn convert_event(renderer: u64, @ptr mut event: [u64]) -> bool = "SDL_ConvertEventToRenderCoordinates"
@@ -29,6 +33,7 @@ extern service PreviewWindow {
 priv const SDL_INIT_VIDEO: u32 = 0x20
 priv const SDL_WINDOW_FULLSCREEN: u64 = 0x01
 priv const SDL_WINDOW_RESIZABLE: u64 = 0x20
+priv const SDL_WINDOWPOS_CENTERED_MASK: u32 = 0x2fff0000
 priv const SDL_SYSTEM_CURSOR_CROSSHAIR: i32 = 3
 priv const SDL_PIXELFORMAT_RGBA32: u32 = 0x16762004
 priv const SDL_TEXTUREACCESS_STATIC: i32 = 0
@@ -54,11 +59,13 @@ priv struct Rectangles {
     placed: Vec<[f32; 4]> = [],
 }
 
-priv fn update_rectangle(mut rectangles: Rectangles, kind: u32, event: [u64], width: f32, height: f32) -> bool {
+priv fn update_rectangle(mut rectangles: Rectangles, kind: u32, event: [u64], view: [f32; 4]) -> bool {
     // SDL's motion and button events both store x and y at bytes 28 and 32.
     let x = std.f32.from_bits((event[3] >> 32).to_u32())
     let y = std.f32.from_bits((event[4] & 0xffffffff).to_u32())
     let left_button = (event[3] & 0xff) == SDL_BUTTON_LEFT
+    let width = view[2]
+    let height = view[3]
     let end_x = std.num.clamp(x, 0.0, width)
     let end_y = std.num.clamp(y, 0.0, height)
     if kind == SDL_EVENT_MOUSE_BUTTON_DOWN {
@@ -71,7 +78,8 @@ priv fn update_rectangle(mut rectangles: Rectangles, kind: u32, event: [u64], wi
     let .Some(start) = rectangles.start else { return false }
     let left = std.num.min(start[0], end_x)
     let top = std.num.min(start[1], end_y)
-    let rect = [left, top, std.num.max(start[0], end_x) - left, std.num.max(start[1], end_y) - top]
+    // Keep annotations in the original screenshot's coordinate space.
+    let rect = [left + view[0], top + view[1], std.num.max(start[0], end_x) - left, std.num.max(start[1], end_y) - top]
     if kind == SDL_EVENT_MOUSE_BUTTON_UP {
         if rectangles.annotation_armed {
             if rect[2] > 0.0 && rect[3] > 0.0 {
@@ -126,10 +134,10 @@ priv fn draw_selection(renderer: u64, selection: [f32; 4], image_width: f32, ima
         draw_outline(renderer, selection, stroke)
 }
 
-priv fn draw_preview(renderer: u64, texture: u64, rectangles: Rectangles, image_width: f32, image_height: f32) -> bool needs { PreviewWindow } {
+priv fn draw_preview(renderer: u64, texture: u64, rectangles: Rectangles, view: [f32; 4]) -> bool needs { PreviewWindow } {
     if !PreviewWindow.set_color(renderer, 24, 24, 24, 255) ||
         !PreviewWindow.clear(renderer) ||
-        !PreviewWindow.render_texture(renderer, texture, 0, 0) ||
+        !PreviewWindow.render_texture(renderer, texture, view, 0) ||
         !PreviewWindow.set_color(renderer, 255, 32, 32, 255) {
         return false
     }
@@ -137,22 +145,28 @@ priv fn draw_preview(renderer: u64, texture: u64, rectangles: Rectangles, image_
     let viewport: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
     if !PreviewWindow.presentation_rect(renderer, mut viewport) { return false }
     if viewport[2] <= 0.0 { return PreviewWindow.present(renderer) }
-    let stroke = 3.0 * image_width / viewport[2]
+    let stroke = 3.0 * view[2] / viewport[2]
     for rect in rectangles.placed {
-        if !draw_outline(renderer, rect, stroke) { return false }
+        let local = [rect[0] - view[0], rect[1] - view[1], rect[2], rect[3]]
+        if !draw_outline(renderer, local, stroke) { return false }
     }
-    let selection = rectangles.selection
     if rectangles.draft is .Some(rect) {
         if rectangles.annotation_armed {
-            if !draw_outline(renderer, rect, stroke) { return false }
-        } else {
-            selection = .Some(rect)
+            let local = [rect[0] - view[0], rect[1] - view[1], rect[2], rect[3]]
+            if !draw_outline(renderer, local, stroke) { return false }
+        } else if !draw_selection(renderer, rect, view[2], view[3], stroke / 3.0) {
+            return false
         }
     }
-    if selection is .Some(rect) {
-        if !draw_selection(renderer, rect, image_width, image_height, stroke / 3.0) { return false }
-    }
     PreviewWindow.present(renderer)
+}
+
+priv fn crop_to_pixels(selection: [f32; 4], image_width: f32, image_height: f32) -> [f32; 4] {
+    let left = selection[0].floor()
+    let top = selection[1].floor()
+    let right = std.num.min((selection[0] + selection[2]).ceil(), image_width)
+    let bottom = std.num.min((selection[1] + selection[3]).ceil(), image_height)
+    [left, top, right - left, bottom - top]
 }
 
 priv fn run_preview(frame: image.Image) -> bool needs { PreviewWindow } {
@@ -181,10 +195,12 @@ priv fn run_preview(frame: image.Image) -> bool needs { PreviewWindow } {
     if texture == 0 { return false }
     defer PreviewWindow.destroy_texture(texture)
     let rectangles = Rectangles {}
+    let view: [f32; 4] = [0.0, 0.0, width.to_f32(), height.to_f32()]
+    let selecting = true
     if !PreviewWindow.update_texture(texture, 0, frame.pixels, width * 4) ||
         !PreviewWindow.set_presentation(renderer, width, height, SDL_LOGICAL_PRESENTATION_LETTERBOX) ||
         !PreviewWindow.set_blend_mode(renderer, SDL_BLENDMODE_BLEND) ||
-        !draw_preview(renderer, texture, rectangles, width.to_f32(), height.to_f32()) {
+        !draw_preview(renderer, texture, rectangles, view) {
         return false
     }
 
@@ -212,14 +228,33 @@ priv fn run_preview(frame: image.Image) -> bool needs { PreviewWindow } {
             }
             let drag_event = rectangles.start.is_some() &&
                 (kind == SDL_EVENT_MOUSE_MOTION || kind == SDL_EVENT_MOUSE_BUTTON_UP)
-            if (kind == SDL_EVENT_MOUSE_BUTTON_DOWN || drag_event) &&
+            let start_event = kind == SDL_EVENT_MOUSE_BUTTON_DOWN && (selecting || rectangles.annotation_armed)
+            if (start_event || drag_event) &&
                 PreviewWindow.convert_event(renderer, mut event) {
-                if update_rectangle(mut rectangles, kind, event, width.to_f32(), height.to_f32()) {
+                if update_rectangle(mut rectangles, kind, event, view) {
                     redraw = true
+                }
+                if rectangles.selection is .Some(selection) {
+                    view = crop_to_pixels(selection, width.to_f32(), height.to_f32())
+                    let crop_width = view[2].to_i32()
+                    let crop_height = view[3].to_i32()
+                    let clip: [i32; 4] = [0, 0, crop_width, crop_height]
+                    let display = PreviewWindow.display_for_window(window)
+                    if !PreviewWindow.set_fullscreen(window, false) ||
+                        !PreviewWindow.set_presentation(renderer, crop_width, crop_height, SDL_LOGICAL_PRESENTATION_LETTERBOX) ||
+                        !PreviewWindow.set_clip(renderer, clip) {
+                        return false
+                    }
+                    let centered = (SDL_WINDOWPOS_CENTERED_MASK | (display & 0xffff)).to_i32()
+                    // Positioning is optional: Wayland leaves it to the compositor.
+                    let _ = PreviewWindow.set_window_position(window, centered, centered)
+                    selecting = false
+                    rectangles.selection = .None
+                    break
                 }
             }
         }
-        if redraw && !draw_preview(renderer, texture, rectangles, width.to_f32(), height.to_f32()) {
+        if redraw && !draw_preview(renderer, texture, rectangles, view) {
             return false
         }
     }
