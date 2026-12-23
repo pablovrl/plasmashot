@@ -7,10 +7,19 @@ pub fn main() -> u8 fails { std.sys.IoError } {
             return portal_probe()?
         }
         if args.len() > 1 {
-            std.sys.Stdio.eprintln("Uso: blood run -- [captura.png | --portal-version]")
+            std.sys.Stdio.eprintln("Uso: blood run -- [ruta.png | --portal-version]")
             return 2
         }
-        let path = args.get_cloned(0) ?? "captura.png"
+        if args.len() == 1 {
+            return capture(args[0])?
+        }
+        let id = try { std.Uuid.v4()? } catch {
+            std.os.Errno { .. } => {
+                std.sys.Stdio.eprintln("No se pudo generar un nombre para la captura.")
+                return 1
+            }
+        }
+        let path = "capture-${id.text()}.png"
         capture(path)?
     }
 }
