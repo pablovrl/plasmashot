@@ -1,0 +1,96 @@
+namespace screenshooter
+
+priv const TOPBAR_HEIGHT: i32 = 44
+priv const RECTANGLE_BUTTON: Rect = Rect { x: 8.0, y: 8.0, width: 128.0, height: 28.0 }
+
+@derive(Copy)
+priv struct EditorLayout {
+    image: Rect = Rect { x: 0.0, y: 0.0, width: 0.0, height: 0.0 },
+    scale: f32 = 0.0,
+    width: f32 = 0.0,
+    topbar: f32 = 0.0,
+    density: f32 = 1.0,
+}
+
+priv fn update_editor_layout(window: u64, renderer: u64, view: Rect, mut layout: EditorLayout) -> bool needs { PreviewWindow } {
+    let width: [i32; 1] = [0]
+    let height: [i32; 1] = [0]
+    if !PreviewWindow.output_size(renderer, mut width, mut height) { return false }
+    let density = PreviewWindow.pixel_density(window)
+    layout.density = if density > 0.0 { density } else { 1.0 }
+    layout.width = width[0].to_f32()
+    let height_px = height[0].to_f32()
+    layout.topbar = std.num.clamp((TOPBAR_HEIGHT.to_f32() * layout.density + 0.5).floor(),
+        0.0, std.num.max(0.0, height_px - 1.0))
+    let canvas_height = height_px - layout.topbar
+    layout.scale = std.num.min(layout.width / view.width, canvas_height / view.height)
+    let image_width = view.width * layout.scale
+    let image_height = view.height * layout.scale
+    layout.image = Rect {
+        x: (layout.width - image_width) / 2.0,
+        y: layout.topbar + (canvas_height - image_height) / 2.0,
+        width: image_width,
+        height: image_height,
+    }
+    true
+}
+
+priv fn topbar_scale(layout: EditorLayout) -> f32 {
+    std.num.min(layout.density, std.num.min(layout.width / 312.0, layout.topbar / TOPBAR_HEIGHT.to_f32()))
+}
+
+priv fn over_rectangle_button(point: Point, layout: EditorLayout) -> bool {
+    let scale = topbar_scale(layout)
+    let button = RECTANGLE_BUTTON
+    point.x >= button.x * scale && point.x < (button.x + button.width) * scale &&
+        point.y >= button.y * scale && point.y < (button.y + button.height) * scale
+}
+
+priv fn fit_editor_size(view: Rect, density: f32, available_width: i32, available_height: i32) -> [i32; 2] {
+    let max_width = std.num.max(1, (available_width.to_f32() * 0.9).floor().to_i32())
+    let max_height = std.num.max(1, (available_height.to_f32() * 0.9).floor().to_i32())
+    let canvas_height = std.num.max(1, max_height - TOPBAR_HEIGHT)
+    let scale = std.num.min(1.0 / density, std.num.min(max_width.to_f32() / view.width, canvas_height.to_f32() / view.height))
+    let width = (view.width * scale + 0.5).floor().to_i32()
+    let height = (view.height * scale + 0.5).floor().to_i32()
+    [
+        std.num.min(max_width, std.num.max(640, width)),
+        std.num.min(max_height, std.num.max(480, height + TOPBAR_HEIGHT)),
+    ]
+}
+
+priv fn create_editor_window(view: Rect) -> u64 needs { PreviewWindow, std.Unsafe } {
+    let display = PreviewWindow.primary_display()
+    let bounds: [i32; 4] = [0, 0, 0, 0]
+    if !PreviewWindow.display_usable_bounds(display, mut bounds) &&
+       !PreviewWindow.display_bounds(display, mut bounds) {
+        bounds[2] = 800
+        bounds[3] = 500
+    }
+    let mode = PreviewWindow.desktop_display_mode(display)
+    let density = if mode == 0 {
+        1.0
+    } else {
+        // SDL_DisplayMode.pixel_density follows four 32-bit fields.
+        let reported = std.ffi.Ptr.from_raw<f32>(mode).read_at(4)
+        if reported > 0.0 { reported } else { 1.0 }
+    }
+    let size = fit_editor_size(view, density, bounds[2], bounds[3])
+    PreviewWindow.create(c"Screenshooter", size[0], size[1],
+        SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY)
+}
+
+test "editor opens at native pixel size or scales down to fit the monitor" {
+    let crop = Rect { x: 120.0, y: 80.0, width: 1600.0, height: 1000.0 }
+    assert fit_editor_size(crop, 1.0, 1920, 1200) == [1600, 1044]
+    assert fit_editor_size(crop, 2.0, 1920, 1200) == [800, 544]
+
+    let large_crop = Rect { x: 0.0, y: 0.0, width: 3000.0, height: 2000.0 }
+    assert fit_editor_size(large_crop, 1.0, 1920, 1080) == [1392, 972]
+}
+
+test "small crops open at the minimum editor size when the monitor has room" {
+    let crop = Rect { x: 0.0, y: 0.0, width: 80.0, height: 60.0 }
+    assert fit_editor_size(crop, 1.0, 1920, 1080) == [640, 480]
+    assert fit_editor_size(crop, 1.0, 300, 250) == [270, 225]
+}
