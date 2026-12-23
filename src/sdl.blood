@@ -23,6 +23,8 @@ extern service PreviewWindow {
     fn convert_event(renderer: u64, @ptr mut event: [u64]) -> bool = "SDL_ConvertEventToRenderCoordinates"
     fn set_color(renderer: u64, red: u8, green: u8, blue: u8, alpha: u8) -> bool = "SDL_SetRenderDrawColor"
     fn set_blend_mode(renderer: u64, mode: u32) -> bool = "SDL_SetRenderDrawBlendMode"
+    fn set_scale(renderer: u64, x: f32, y: f32) -> bool = "SDL_SetRenderScale"
+    fn draw_text(renderer: u64, x: f32, y: f32, @ptr text: [u8]) -> bool = "SDL_RenderDebugText"
     fn clear(renderer: u64) -> bool = "SDL_RenderClear"
     fn present(renderer: u64) -> bool = "SDL_RenderPresent"
     fn wait_event(@ptr mut event: [u64]) -> bool = "SDL_WaitEvent"

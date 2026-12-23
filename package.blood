@@ -28,6 +28,8 @@ Package {
             "SDL_ConvertEventToRenderCoordinates",
             "SDL_SetRenderDrawColor",
             "SDL_SetRenderDrawBlendMode",
+            "SDL_SetRenderScale",
+            "SDL_RenderDebugText",
             "SDL_RenderClear",
             "SDL_RenderPresent",
             "SDL_WaitEvent",

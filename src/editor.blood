@@ -31,12 +31,15 @@ priv enum EditorUpdate { Unchanged, Redraw, Crop(Rect) }
 @derive(Copy, Eq)
 priv enum EditorMode { Selection, Editing }
 
+@derive(Copy)
+priv struct DragDraft { bounds: Rect, pointer: Point }
+
 priv struct Editor {
     view: Rect,
     mode: EditorMode = .Selection,
     annotation_armed: bool = false,
     start: Option<Point> = .None,
-    draft: Option<Rect> = .None,
+    draft: Option<DragDraft> = .None,
     annotations: Vec<Rect> = [],
 }
 
@@ -58,7 +61,7 @@ priv fn handle_pointer(mut editor: Editor, event: PointerEvent) -> EditorUpdate 
         },
         .Motion(point) => {
             let .Some(start) = editor.start else { return .Unchanged }
-            editor.draft = .Some(drag_rect(start, point, editor.view))
+            editor.draft = .Some(DragDraft { bounds: drag_rect(start, point, editor.view), pointer: point })
             .Redraw
         },
         .Release(point) => {
