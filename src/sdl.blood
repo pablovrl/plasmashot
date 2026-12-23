@@ -5,9 +5,7 @@ extern service PreviewWindow {
     fn quit() = "SDL_Quit"
     fn create(title: std.ffi.CStr, width: i32, height: i32, flags: u64) -> u64 = "SDL_CreateWindow"
     fn destroy(window: u64) = "SDL_DestroyWindow"
-    fn set_fullscreen(window: u64, fullscreen: bool) -> bool = "SDL_SetWindowFullscreen"
-    fn display_for_window(window: u64) -> u32 = "SDL_GetDisplayForWindow"
-    fn set_window_position(window: u64, x: i32, y: i32) -> bool = "SDL_SetWindowPosition"
+    fn window_id(window: u64) -> u32 = "SDL_GetWindowID"
     fn create_system_cursor(kind: i32) -> u64 = "SDL_CreateSystemCursor"
     fn set_cursor(cursor: u64) -> bool = "SDL_SetCursor"
     fn destroy_cursor(cursor: u64) = "SDL_DestroyCursor"
@@ -33,7 +31,6 @@ extern service PreviewWindow {
 priv const SDL_INIT_VIDEO: u32 = 0x20
 priv const SDL_WINDOW_FULLSCREEN: u64 = 0x01
 priv const SDL_WINDOW_RESIZABLE: u64 = 0x20
-priv const SDL_WINDOWPOS_CENTERED_MASK: u32 = 0x2fff0000
 priv const SDL_SYSTEM_CURSOR_CROSSHAIR: i32 = 3
 priv const SDL_PIXELFORMAT_RGBA32: u32 = 0x16762004
 priv const SDL_TEXTUREACCESS_STATIC: i32 = 0
@@ -67,10 +64,13 @@ priv fn poll_event(mut event: SdlEvent) -> bool needs { PreviewWindow } {
     PreviewWindow.poll_event(mut event.words)
 }
 
-priv fn decode_event(mut event: SdlEvent, renderer: u64) -> PreviewEvent needs { PreviewWindow } {
+priv fn decode_event(mut event: SdlEvent, renderer: u64, window_id: u32) -> PreviewEvent needs { PreviewWindow } {
     // Offsets below follow the little-endian Linux SDL3 ABI.
     let kind = (event.words[0] & 0xffffffff).to_u32()
-    if kind == SDL_EVENT_QUIT || kind == SDL_EVENT_WINDOW_CLOSE_REQUESTED { return .Close }
+    if kind == SDL_EVENT_QUIT { return .Close }
+    // Window, keyboard and mouse events carry their window ID at byte 16.
+    if (event.words[2] & 0xffffffff).to_u32() != window_id { return .Ignore }
+    if kind == SDL_EVENT_WINDOW_CLOSE_REQUESTED { return .Close }
     if kind == SDL_EVENT_WINDOW_EXPOSED || kind == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED { return .Redraw }
     if kind == SDL_EVENT_KEY_DOWN && ((event.words[4] >> 40) & 0xff) == 0 {
         let key = (event.words[3] >> 32).to_u32()

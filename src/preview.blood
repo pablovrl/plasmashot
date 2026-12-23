@@ -57,29 +57,12 @@ priv fn draw_preview(renderer: u64, texture: u64, editor: Editor) -> bool needs 
     PreviewWindow.present(renderer)
 }
 
-priv fn show_crop(window: u64, renderer: u64, crop: Rect) -> bool needs { PreviewWindow } {
-    let width = crop.width.to_i32()
-    let height = crop.height.to_i32()
-    let clip: [i32; 4] = [0, 0, width, height]
-    let display = PreviewWindow.display_for_window(window)
-    if !PreviewWindow.set_fullscreen(window, false) ||
-        !PreviewWindow.set_presentation(renderer, width, height, SDL_LOGICAL_PRESENTATION_LETTERBOX) ||
-        !PreviewWindow.set_clip(renderer, clip) {
-        return false
-    }
-    let centered = (SDL_WINDOWPOS_CENTERED_MASK | (display & 0xffff)).to_i32()
-    // Positioning is optional: Wayland leaves it to the compositor.
-    let _ = PreviewWindow.set_window_position(window, centered, centered)
-    true
-}
+@derive(Copy)
+priv enum WindowResult { Closed, CropReady, Failed }
 
 priv fn run_preview(frame: image.Image) -> bool needs { PreviewWindow } {
     if !PreviewWindow.init(SDL_INIT_VIDEO) { return false }
     defer PreviewWindow.quit()
-
-    let window = PreviewWindow.create(c"Screenshooter", 800, 500, SDL_WINDOW_FULLSCREEN | SDL_WINDOW_RESIZABLE)
-    if window == 0 { return false }
-    defer PreviewWindow.destroy(window)
 
     let cursor = PreviewWindow.create_system_cursor(SDL_SYSTEM_CURSOR_CROSSHAIR)
     defer {
@@ -88,22 +71,38 @@ priv fn run_preview(frame: image.Image) -> bool needs { PreviewWindow } {
     if cursor != 0 {
         let _ = PreviewWindow.set_cursor(cursor)
     }
+    let editor = Editor { view: Rect { x: 0.0, y: 0.0, width: frame.w.to_f32(), height: frame.h.to_f32() } }
+    match run_window(frame, mut editor, SDL_WINDOW_FULLSCREEN | SDL_WINDOW_RESIZABLE) {
+        .Closed => true,
+        .Failed => false,
+        .CropReady => run_window(frame, mut editor, SDL_WINDOW_RESIZABLE) is .Closed,
+    }
+}
+
+priv fn run_window(frame: image.Image, mut editor: Editor, flags: u64) -> WindowResult needs { PreviewWindow } {
+    let window = PreviewWindow.create(c"Screenshooter", 800, 500, flags)
+    if window == 0 { return .Failed }
+    defer PreviewWindow.destroy(window)
+    let window_id = PreviewWindow.window_id(window)
     // Let SDL prefer an accelerated renderer and fall back if needed.
     let renderer = PreviewWindow.create_renderer(window, 0)
-    if renderer == 0 { return false }
+    if renderer == 0 { return .Failed }
     defer PreviewWindow.destroy_renderer(renderer)
 
     let width = frame.w.to_i32()
     let height = frame.h.to_i32()
     let texture = PreviewWindow.create_texture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, width, height)
-    if texture == 0 { return false }
+    if texture == 0 { return .Failed }
     defer PreviewWindow.destroy_texture(texture)
-    let editor = Editor { view: Rect { x: 0.0, y: 0.0, width: width.to_f32(), height: height.to_f32() } }
+    let view_width = editor.view.width.to_i32()
+    let view_height = editor.view.height.to_i32()
+    let clip: [i32; 4] = [0, 0, view_width, view_height]
     if !PreviewWindow.update_texture(texture, 0, frame.pixels, width * 4) ||
-        !PreviewWindow.set_presentation(renderer, width, height, SDL_LOGICAL_PRESENTATION_LETTERBOX) ||
+        !PreviewWindow.set_presentation(renderer, view_width, view_height, SDL_LOGICAL_PRESENTATION_LETTERBOX) ||
+        (editor.mode == .Editing && !PreviewWindow.set_clip(renderer, clip)) ||
         !PreviewWindow.set_blend_mode(renderer, SDL_BLENDMODE_BLEND) ||
         !draw_preview(renderer, texture, editor) {
-        return false
+        return .Failed
     }
 
     let event = SdlEvent {}
@@ -112,27 +111,23 @@ priv fn run_preview(frame: image.Image) -> bool needs { PreviewWindow } {
         let redraw = false
         for index in 0..64 {
             if index > 0 && !poll_event(mut event) { break }
-            match decode_event(mut event, renderer) {
+            match decode_event(mut event, renderer, window_id) {
                 .Ignore => (),
-                .Close => return true,
+                .Close => return .Closed,
                 .Redraw => { redraw = true },
                 .ArmAnnotation => arm_annotation(mut editor),
                 .Pointer(pointer) => {
                     match handle_pointer(mut editor, pointer) {
                         .Unchanged => (),
                         .Redraw => { redraw = true },
-                        .Crop(crop) => {
-                            if !show_crop(window, renderer, crop) { return false }
-                            redraw = true
-                            break
-                        },
+                        .Crop(_) => return .CropReady,
                     }
                 },
             }
         }
-        if redraw && !draw_preview(renderer, texture, editor) { return false }
+        if redraw && !draw_preview(renderer, texture, editor) { return .Failed }
     }
-    false
+    .Failed
 }
 
 priv fn open_preview(path: str) -> u8 needs { PreviewWindow, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
